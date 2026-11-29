@@ -243,11 +243,16 @@ enum BottlePicker {
             }
         }
 
-        return pool
-            .map { ($0, score($0)) }
-            .sorted { $0.1 == $1.1 ? $0.0.id.uuidString < $1.0.id.uuidString : $0.1 > $1.1 }
-            .prefix(limit)
-            .map { Pick(bottle: $0.0, reason: reason(for: $0.0, mood: options.mood, now: now)) }
+        let scored: [(bottle: BottleFacts, score: Double)] = pool.map { ($0, score($0)) }
+        let ranked = scored.sorted { a, b in
+            if a.score != b.score { return a.score > b.score }
+            return a.bottle.id.uuidString < b.bottle.id.uuidString
+        }
+        var picks: [Pick] = []
+        for entry in ranked.prefix(limit) {
+            picks.append(Pick(bottle: entry.bottle, reason: reason(for: entry.bottle, mood: options.mood, now: now)))
+        }
+        return picks
     }
 
     static func reason(for b: BottleFacts, mood: PickMood, now: Date) -> String {

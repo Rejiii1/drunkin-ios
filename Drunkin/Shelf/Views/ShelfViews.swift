@@ -441,7 +441,7 @@ struct WishlistView: View {
                 let items = wishes.filter { $0.facts.priority == priority }
                 if !items.isEmpty {
                     SwiftUI.Section(priority.label) {
-                        ForEach(items) { item in
+                        ForEach(items, id: \.objectID) { item in
                             let w = item.facts
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
