@@ -2,7 +2,8 @@ name: TestFlight
 
 # Builds a signed release and uploads it to App Store Connect / TestFlight.
 # Run it from the Actions tab. Needs these repository secrets (see
-# docs/RELEASING.md): APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8_BASE64.
+# docs/RELEASING.md): APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8_BASE64,
+# and the BUNDLE_ID_PREFIX repository variable (e.g. com.yourname).
 
 on:
   workflow_dispatch:
@@ -44,6 +45,15 @@ jobs:
           fi
           grep MARKETING_VERSION project.yml
 
+      - name: Set bundle ID prefix
+        env:
+          BUNDLE_ID_PREFIX: ${{ vars.BUNDLE_ID_PREFIX }}
+        run: |
+          if ! printf '%s' "$BUNDLE_ID_PREFIX" | grep -Eq '^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$'; then
+            echo "Set the BUNDLE_ID_PREFIX repository variable (e.g. com.yourname)" >&2; exit 1
+          fi
+          echo "BUNDLE_ID_PREFIX = $BUNDLE_ID_PREFIX" > Config/Local.xcconfig
+
       - name: Generate project
         run: xcodegen generate
 
@@ -56,6 +66,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/asc"
           printf '%s' "$ASC_KEY_P8_BASE64" | base64 --decode > "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
           echo "ASC_KEY_PATH=$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" >> "$GITHUB_ENV"
+
+      - name: Revoke old CI development certificates
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: node scripts/revoke-ci-dev-certs.mjs
 
       - name: Archive
         env:
@@ -76,6 +92,7 @@ jobs:
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CODE_SIGN_STYLE=Automatic \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+\
             -quiet
 
       - name: Upload to App Store Connect

@@ -25,3 +25,16 @@ xcuserdata/
 .DS_Store
 Thumbs.db
 build.log
+
+# Local-only config (real bundle ID prefix)
+Config/Local.xcconfig
+
+# Personal-data scanner terms (never commit)
+.personal-terms
+
+# Exports and real data
+*.drunkin
+*.drunkinshelf
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

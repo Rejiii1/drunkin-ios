@@ -49,7 +49,7 @@ struct TastingStore {
 
 /// Rejoin tokens live in the Keychain, this device only, never in backups.
 enum Keychain {
-    private static let service = "fun.dunkin.drunkin.rejoin"
+    private static let service = (Bundle.main.bundleIdentifier ?? "drunkin") + ".rejoin"
 
     static func set(_ value: String, for account: String) {
         let base: [String: Any] = [

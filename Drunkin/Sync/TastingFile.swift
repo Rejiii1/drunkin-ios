@@ -2,7 +2,7 @@ import Foundation
 import UniformTypeIdentifiers
 
 extension UTType {
-    static let drunkinTasting = UTType(exportedAs: "fun.dunkin.drunkin.tasting")
+    static let drunkinTasting = UTType(exportedAs: (Bundle.main.bundleIdentifier ?? "drunkin") + ".tasting")
 }
 
 /// A tasting as a file anyone can AirDrop or text.
@@ -12,7 +12,7 @@ extension UTType {
 struct TastingFile: Codable {
     enum Kind: String, Codable { case results, handoff }
 
-    static let format = "fun.dunkin.drunkin.tasting"
+    static let format = "drunkin.tasting"
     static let currentVersion = 1
 
     var format = TastingFile.format

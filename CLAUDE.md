@@ -1,7 +1,15 @@
 # Drunkin (iOS) — Project Guide for Claude
 
 Native SwiftUI iPhone app for blind-scored tastings. Ported from the Deer Camp PWA
-(`Home_Server/deer-camp`), but with **no server**: phones sync peer-to-peer. Read README.md first.
+(a self-hosted web app), but with **no server**: phones sync peer-to-peer. Read README.md first.
+
+## Hard rule: no personal data in this repo
+
+The repo is public. Never commit real names of guests, emails, hostnames, IPs, paths from
+personal machines or servers, secrets, real tastings, exports or git history from other repos.
+Use placeholder data and `com.example`. Run `scripts/scan-personal-data.sh` before every push
+(`scripts/install-hooks.sh` adds it as a pre-push hook; CI runs it too). Commit with a GitHub
+noreply email.
 
 ## Build
 
@@ -9,6 +17,8 @@ Native SwiftUI iPhone app for blind-scored tastings. Ported from the Deer Camp P
   check `gh run list -w CI` / `gh run view <id> --log-failed`. Keep changes compiling.
 - `project.yml` is the source of truth (XcodeGen). `Drunkin.xcodeproj` and `Drunkin/Info.plist`
   are generated and gitignored. Info.plist keys go in `project.yml` → `targets.Drunkin.info`.
+- Bundle ID is `$(BUNDLE_ID_PREFIX).drunkin`; the prefix comes from `Config/Base.xcconfig`
+  (placeholder) overridden by gitignored `Config/Local.xcconfig`. Never hardcode it.
 - Swift 5 language mode, minimal concurrency checking. `AppModel`, `HostService`,
   `GuestService` are `@MainActor`; Multipeer delegate methods are `nonisolated` and hop to main
   with `DispatchQueue.main.async { MainActor.assumeIsolated { … } }` (keeps message order).

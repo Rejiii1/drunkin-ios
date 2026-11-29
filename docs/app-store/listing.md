@@ -8,7 +8,7 @@ Copy these into App Store Connect → your app → the version page / App Inform
 |---|---|
 | Name (30) | `Drunkin` (if taken: `Drunkin: Tasting Scorecard`) |
 | Subtitle (30) | `Blind-scored tastings` |
-| Bundle ID | `fun.dunkin.drunkin` |
+| Bundle ID | `<prefix>.drunkin` |
 | SKU | `drunkin-ios-1` |
 | Primary category | Food & Drink |
 | Secondary category | Lifestyle |

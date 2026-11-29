@@ -11,11 +11,15 @@ Enroll at <https://developer.apple.com/programs/enroll/> (individual is fine). N
 **Team ID** (Membership details page, 10 characters).
 
 ### 2. Register the bundle ID and create the app
+Pick a reverse-DNS prefix you own (for example `com.yourname`). The repo only holds the
+placeholder `com.example`; your real prefix goes in the `BUNDLE_ID_PREFIX` repository variable
+(CI) and in the gitignored `Config/Local.xcconfig` (a Mac, if you ever use one).
+
 1. <https://developer.apple.com/account/resources/identifiers/list> → **+** → App IDs → App →
-   Bundle ID **explicit** `fun.dunkin.drunkin`, description "Drunkin". No capabilities needed
+   Bundle ID **explicit** `<prefix>.drunkin`, description "Drunkin". No capabilities needed
    (Multipeer Connectivity needs no entitlement).
 2. <https://appstoreconnect.apple.com/apps> → **+ New App** → iOS, name **Drunkin**, language
-   English (U.S.), bundle ID `fun.dunkin.drunkin`, SKU `drunkin-ios-1`, Full Access.
+   English (U.S.), bundle ID `<prefix>.drunkin`, SKU `drunkin-ios-1`, Full Access.
    If the name is taken, use the fallback in [listing.md](app-store/listing.md).
 
 ### 3. App Store Connect API key (lets CI sign and upload)
@@ -24,15 +28,22 @@ App Store Connect → Users and Access → **Integrations** → App Store Connec
 certificate and profile in the cloud). Download the `.p8` once; note the **Key ID** and the
 **Issuer ID**.
 
-### 4. GitHub secrets
-Repo → Settings → Secrets and variables → Actions → New repository secret:
+### 4. GitHub secrets and variables
+Repo → Settings → Secrets and variables → Actions:
 
-| Secret | Value |
-|---|---|
-| `APPLE_TEAM_ID` | Team ID from step 1 |
-| `ASC_KEY_ID` | Key ID from step 3 |
-| `ASC_ISSUER_ID` | Issuer ID from step 3 |
-| `ASC_KEY_P8_BASE64` | the `.p8` file, base64: PowerShell `[Convert]::ToBase64String([IO.File]::ReadAllBytes("AuthKey_XXXX.p8"))` |
+| Kind | Name | Value |
+|---|---|---|
+| Variable | `BUNDLE_ID_PREFIX` | your prefix (step 2) |
+| Secret | `APPLE_TEAM_ID` | Team ID from step 1 |
+| Secret | `ASC_KEY_ID` | Key ID from step 3 |
+| Secret | `ASC_ISSUER_ID` | Issuer ID from step 3 |
+| Secret | `ASC_KEY_P8_BASE64` | the `.p8` file, base64: PowerShell `[Convert]::ToBase64String([IO.File]::ReadAllBytes("AuthKey_XXXX.p8"))` |
+| Secret | `PERSONAL_TERMS` | private words for the CI privacy scan, comma separated |
+| Secret | `CLOUDKIT_MANAGEMENT_TOKEN` | CloudKit Console → API Access → Management Tokens (for the schema workflow) |
+
+The same Apple values work for every app on the team, so they can be copied from another repo.
+Each TestFlight run revokes the development certificates earlier CI runs created
+(`scripts/revoke-ci-dev-certs.mjs`), so Apple's certificate limit is never hit.
 
 Then delete the `.p8` from your Downloads (keep a copy in your password manager).
 Repo → Settings → Environments → `release` → add yourself as a required reviewer, so nobody can
