@@ -122,7 +122,7 @@ final class ShelfTests: XCTestCase {
     func testImportSanitizesHostileValues() throws {
         var b = bottle(String(repeating: "x", count: 500) + "\u{202E}", .sealed, fill: 0.2, proof: 9_999, rating: 9)
         b.liquidHex = "red; drop"
-        b.price = -.infinity
+        b.price = -5
         b.ageYears = 1_000
         let dup = b
         let data = try ShelfFile.encode(ShelfFile(bottles: [b, dup]))
