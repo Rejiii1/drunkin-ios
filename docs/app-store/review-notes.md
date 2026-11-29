@@ -6,7 +6,8 @@ App Store Connect → version page → App Review Information.
 - **Contact:** your name, phone and email (only Apple sees these).
 - **Notes** (paste this):
 
-> Drunkin has no accounts, servers or network backend. All data stays on the device.
+> Drunkin has no accounts, servers or network backend. Tastings stay on the device. The Home bar tab (a
+> list of bottles with fill levels) syncs only through the user's private iCloud database via CloudKit.
 >
 > To review on a single device:
 > 1. Confirm legal drinking age on the first screen.

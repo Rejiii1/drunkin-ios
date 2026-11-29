@@ -21,25 +21,37 @@ struct DrunkinApp: App {
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @State private var path = NavigationPath()
+    @State private var tab: AppTab = .tastings
     @State private var importError: String?
+
+    enum AppTab: Hashable { case tastings, shelf }
 
     var body: some View {
         Group {
             if model.ageConfirmed {
-                NavigationStack(path: $path) {
-                    HomeView(path: $path)
-                        .navigationDestination(for: Route.self) { route in
-                            route.destination
-                        }
+                TabView(selection: $tab) {
+                    NavigationStack(path: $path) {
+                        HomeView(path: $path)
+                            .navigationDestination(for: Route.self) { route in
+                                route.destination
+                            }
+                    }
+                    .tabItem { Label("Tastings", systemImage: "wineglass") }
+                    .tag(AppTab.tastings)
+
+                    ShelfTab()
+                        .tabItem { Label("Home bar", systemImage: "books.vertical") }
+                        .tag(AppTab.shelf)
                 }
             } else {
                 AgeGateView()
             }
         }
-        .overlay(alignment: .bottom) { ToastView(path: $path) }
+        .overlay(alignment: .bottom) { ToastView(path: $path, tab: $tab) }
         .onChange(of: model.openRequest) { _, id in
             guard let id else { return }
             model.openRequest = nil
+            tab = .tastings
             path = NavigationPath()
             path.append(Route.tasting(id))
         }
@@ -47,6 +59,7 @@ struct RootView: View {
             guard model.ageConfirmed else { return }
             do {
                 let id = try model.importFile(url)
+                tab = .tastings
                 path = NavigationPath()
                 path.append(Route.tasting(id))
             } catch {
@@ -90,6 +103,7 @@ enum Route: Hashable {
 struct ToastView: View {
     @Environment(AppModel.self) private var model
     @Binding var path: NavigationPath
+    @Binding var tab: RootView.AppTab
 
     var body: some View {
         if let toast = model.toast {
@@ -97,6 +111,7 @@ struct ToastView: View {
                 model.toast = nil
                 if let t = toast.tastingID, let p = toast.pourID, let tasting = model.tastings[t],
                    let f = tasting.flight(containing: p) {
+                    tab = .tastings
                     path.append(Route.flight(t, f.id, focus: p))
                 }
             } label: {
@@ -119,7 +134,7 @@ struct ToastView: View {
             }
             .buttonStyle(.plain)
             .padding(.horizontal)
-            .padding(.bottom, 8)
+            .padding(.bottom, 56)
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .task(id: toast.id) {
                 try? await Task.sleep(for: .seconds(6))

@@ -37,7 +37,13 @@ noreply email.
 - Store only token **hashes** on the host. Tokens live in the guest's Keychain.
 - App Review 1.4.3: never add features that encourage drinking more (no drinking games, no
   volume counters). The app is a scorecard. Age gate + 18+ rating stay.
-- No third-party dependencies, no network calls, no analytics. If that ever changes, update
+- Home bar shelf (`Drunkin/Shelf`): Core Data built in code (`ShelfModel.model`) mirrored to the
+  private CloudKit database. Every attribute optional or defaulted, no unique constraints.
+  Adding fields is fine; renaming or removing breaks sync. Any model change must also update
+  `schema/cloudkit.ckdb` and `ShelfTests.testModelMatchesCloudKitSchemaFile`. All writes go
+  through `ShelfStore`; pure rules live in `Shelf/Logic` with tests; imports go through
+  `ShelfFile.decode` (sanitized). Track fill level, never consumption. No brand artwork.
+- No third-party dependencies, no network calls besides CloudKit, no analytics. If that ever changes, update
   `PrivacyInfo.xcprivacy`, `docs/privacy.html`, and the App Privacy answers.
 - `NSBonjourServices` must match `Wire.serviceType` (`drunkin-tst`).
 - Bump `Wire.version` for incompatible message changes; `TastingFile.currentVersion` for file

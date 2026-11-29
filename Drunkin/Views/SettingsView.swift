@@ -30,7 +30,7 @@ struct SettingsView: View {
             }
 
             Section {
-                Text("Drunkin has no accounts, no servers, no ads, no analytics and no tracking. Your tastings are stored only on this phone. They're shared only with phones you let join your table, and as files you choose to send.")
+                Text("Drunkin has no accounts, no servers, no ads, no analytics and no tracking. Your tastings are stored only on this phone. Your home bar shelf syncs through your own iCloud account, so only you can see it. They're shared only with phones you let join your table, and as files you choose to send.")
                 Link("Privacy policy", destination: AppLinks.privacy)
             } header: {
                 Text("Privacy")

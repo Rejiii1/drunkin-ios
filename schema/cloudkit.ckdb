@@ -1,0 +1,95 @@
+DEFINE SCHEMA
+
+    RECORD TYPE CDMR (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE QUERYABLE,
+        CD_entityNames STRING,
+        CD_movedAt     TIMESTAMP,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE CD_ShelfBottle (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE QUERYABLE,
+        CD_ageYears    DOUBLE,
+        CD_createdAt   TIMESTAMP,
+        CD_distillery  STRING,
+        CD_entityName  STRING,
+        CD_fill        DOUBLE,
+        CD_finishedAt  TIMESTAMP,
+        CD_liquidHex   STRING,
+        CD_moveReceipt BYTES,
+        CD_name        STRING,
+        CD_notes       STRING,
+        CD_openedAt    TIMESTAMP,
+        CD_price       DOUBLE,
+        CD_proof       DOUBLE,
+        CD_rating      INT64,
+        CD_sizeML      INT64,
+        CD_statusRaw   STRING,
+        CD_store       STRING,
+        CD_typeRaw     STRING,
+        CD_updatedAt   TIMESTAMP,
+        CD_uuid        STRING,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE CD_WishItem (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE QUERYABLE,
+        CD_createdAt   TIMESTAMP,
+        CD_distillery  STRING,
+        CD_entityName  STRING,
+        CD_moveReceipt BYTES,
+        CD_name        STRING,
+        CD_notes       STRING,
+        CD_priorityRaw STRING,
+        CD_typeRaw     STRING,
+        CD_uuid        STRING,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE "cloudkit.share" (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE QUERYABLE,
+        "cloudkit.thumbnailImageData" BYTES,
+        "cloudkit.title"              STRING,
+        "cloudkit.type"               STRING,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE Users (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        roles           LIST<INT64>,
+        GRANT WRITE TO "_creator",
+        GRANT READ TO "_world"
+    );

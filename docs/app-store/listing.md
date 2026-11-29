@@ -35,7 +35,7 @@ WORKS WITHOUT SIGNAL
 Phones connect straight to each other over Bluetooth and Wi-Fi. Cabin in the woods, basement bar, no service: it just works.
 
 PRIVATE BY DESIGN
-No accounts. No sign-up. No servers. No ads. No tracking. Your tastings live on your phone and the phones of the people at your table, and nowhere else.
+No accounts. No sign-up. No servers. No ads. No tracking. Your tastings live on your phone and the phones of the people at your table, and nowhere else. Your home bar shelf syncs only through your own iCloud.
 
 AFTER THE LAST POUR
 • Pour of the flight, everyone's favorite and the biggest debate

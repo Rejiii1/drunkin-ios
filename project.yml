@@ -26,6 +26,15 @@ targets:
           - "**/*.xcprivacy"
       - path: Drunkin/Resources/PrivacyInfo.xcprivacy
         buildPhase: resources
+    entitlements:
+      path: Drunkin/Drunkin.entitlements
+      properties:
+        aps-environment: development
+        com.apple.developer.icloud-services:
+          - CloudKit
+        com.apple.developer.icloud-container-identifiers:
+          - $(CLOUDKIT_CONTAINER)
+        com.apple.developer.icloud-container-environment: $(CLOUDKIT_ENV)
     info:
       path: Drunkin/Info.plist
       properties:
@@ -48,6 +57,10 @@ targets:
           UIColorName: LaunchBackground
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+        UIBackgroundModes:
+          - remote-notification
+        CloudKitContainerIdentifier: $(CLOUDKIT_CONTAINER)
+        CloudKitEnvironment: $(CLOUDKIT_ENV)
         NSLocalNetworkUsageDescription: Drunkin connects directly to the phones at your tasting table so everyone's scores can sync without internet.
         NSBonjourServices:
           - _drunkin-tst._tcp
@@ -80,6 +93,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: Drunkin/Drunkin.entitlements
         INFOPLIST_FILE: Drunkin/Info.plist
         GENERATE_INFOPLIST_FILE: NO
       configs:

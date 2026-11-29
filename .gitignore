@@ -2,6 +2,7 @@
 *.xcodeproj/
 *.xcworkspace/
 Drunkin/Info.plist
+Drunkin/Drunkin.entitlements
 
 # Xcode
 DerivedData/

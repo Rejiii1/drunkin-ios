@@ -12,6 +12,11 @@ on:
         description: "Version shown on the App Store (e.g. 1.0.0). Blank = keep project.yml"
         required: false
         default: ""
+      cloudkit_env:
+        description: "iCloud database. Development only to create the schema; then deploy it and use Production."
+        type: choice
+        options: [Production, Development]
+        default: Production
 
 permissions:
   contents: read
@@ -75,6 +80,7 @@ jobs:
 
       - name: Archive
         env:
+          CLOUDKIT_ENV: ${{ inputs.cloudkit_env }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -92,7 +98,7 @@ jobs:
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CODE_SIGN_STYLE=Automatic \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
-\
+            CLOUDKIT_ENV="$CLOUDKIT_ENV" \
             -quiet
 
       - name: Upload to App Store Connect

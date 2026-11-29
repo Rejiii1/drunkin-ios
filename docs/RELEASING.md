@@ -49,6 +49,23 @@ Then delete the `.p8` from your Downloads (keep a copy in your password manager)
 Repo → Settings → Environments → `release` → add yourself as a required reviewer, so nobody can
 upload a build without your approval.
 
+### 4b. iCloud for the Home bar shelf
+1. Identifiers → your App ID → enable **iCloud** (CloudKit) and **Push Notifications**.
+2. Identifiers → iCloud Containers → **+** → `iCloud.<prefix>.drunkin`, then assign it to the App
+   ID's iCloud capability. (Automatic signing in the release workflow may create these itself.)
+3. CloudKit schema (once, and after any model change). TestFlight and App Store builds always
+   use CloudKit's **Production** environment, which needs the schema deployed from Development:
+   1. Actions → **CloudKit schema** → Run workflow with **import** (uploads `schema/cloudkit.ckdb`
+      to Development; needs `CLOUDKIT_MANAGEMENT_TOKEN`). Or: Actions → **TestFlight** with
+      **cloudkit_env = Development**, install it, open the Home bar tab once on Wi-Fi.
+   2. [CloudKit Console](https://icloud.developer.apple.com) → the container → check that
+      `CD_ShelfBottle` and `CD_WishItem` have `CD_moveReceipt` as **Bytes**, and that
+      `cloudkit.share` exists → **Deploy Schema Changes**.
+   3. Run TestFlight with **Production** from then on. Data from a Development build stays in
+      Development.
+
+   Production fields can never be removed or change type, so check the types before deploying.
+
 ### 5. Privacy policy and support pages (required)
 Apple requires a public Privacy Policy URL and Support URL. They're in `docs/`.
 1. Replace `SUPPORT_EMAIL` in `docs/privacy.html` and `docs/support.html` with a real address

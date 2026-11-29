@@ -1,0 +1,53 @@
+name: CloudKit schema
+
+# Uploads schema/cloudkit.ckdb to the CloudKit Development environment, so it
+# can be deployed to Production from the CloudKit Console. Needs the
+# CLOUDKIT_MANAGEMENT_TOKEN and APPLE_TEAM_ID secrets and the BUNDLE_ID_PREFIX variable.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "validate only, or import into Development"
+        type: choice
+        options: [validate, import]
+        default: validate
+
+permissions:
+  contents: read
+
+jobs:
+  schema:
+    runs-on: macos-26
+    timeout-minutes: 15
+    environment: release
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Save management token
+        env:
+          CLOUDKIT_MANAGEMENT_TOKEN: ${{ secrets.CLOUDKIT_MANAGEMENT_TOKEN }}
+        run: |
+          xcrun cktool --version
+          xcrun cktool save-token --type management --method keychain --force "$CLOUDKIT_MANAGEMENT_TOKEN" >/dev/null
+
+      - name: ${{ inputs.mode }} schema
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          BUNDLE_ID_PREFIX: ${{ vars.BUNDLE_ID_PREFIX }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          container="iCloud.${BUNDLE_ID_PREFIX}.drunkin"
+          cmd=validate-schema
+          [ "$MODE" = "import" ] && cmd=import-schema
+          xcrun cktool "$cmd" \
+            --team-id "$APPLE_TEAM_ID" \
+            --container-id "$container" \
+            --environment development \
+            --file schema/cloudkit.ckdb
+
+      - name: Remove token
+        if: always()
+        run: xcrun cktool remove-token --type management >/dev/null 2>&1 || true

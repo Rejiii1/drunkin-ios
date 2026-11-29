@@ -3,4 +3,13 @@
 // that file from the BUNDLE_ID_PREFIX repository variable.
 BUNDLE_ID_PREFIX = com.example
 
+// CloudKit environment for signed builds (the home bar shelf syncs through the
+// user's private iCloud database). Production for releases; the TestFlight
+// workflow can build against Development once to create the iCloud schema.
+CLOUDKIT_ENV = Production
+
+// iCloud container. Its Production schema is permanent, so a new container name
+// is the only way to start over if a field type was ever deployed wrong.
+CLOUDKIT_CONTAINER = iCloud.$(BUNDLE_ID_PREFIX).drunkin
+
 #include? "Local.xcconfig"
