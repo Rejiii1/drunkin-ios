@@ -17,8 +17,10 @@ rm -rf "$web/ios-embed"
 mkdir -p "$web/ios-embed"
 cp "$here/index.html" "$here/main.jsx" "$here/vite.config.mjs" "$web/ios-embed/"
 cp -r "$here/export" "$web/ios-embed/export"
+cp -r "$here/scene" "$web/ios-embed/scene"
 (cd "$web" && EMBED_OUT="$out" npx vite build --config ios-embed/vite.config.mjs)
 cp "$web/public/logo.webp" "$out/" 2>/dev/null || true
+(cd "$web" && SCENE_OUT="$out/scene" npx vite build --config ios-embed/scene/vite.config.mjs)
 page=$(mktemp -d)
 (cd "$web" && EXPORT_PAGE_OUT="$page" npx vite build --config ios-embed/export/vite.config.mjs)
 node "$here/export/run.mjs" "$page" "$kit"

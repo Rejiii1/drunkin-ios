@@ -119,6 +119,7 @@ struct BarTab: View {
     @State private var chips: [BarChip] = []
     @State private var here: String?
     @State private var focus: BarFocus?
+    @State private var nativeFailed = false
 
     private var show3D: Bool { mode == "3d" && BarScene.isAvailable && sceneError == nil && !bar.shelf.entries.isEmpty }
 
@@ -164,6 +165,20 @@ struct BarTab: View {
             // Full screen under the bars, like the web app under its header:
             // the scene frames the shelves between the insets.
             GeometryReader { geo in
+                Group {
+                    if NativeBackBarView.isAvailable && !nativeFailed {
+                        NativeBackBarView(data: bar.data, arrange: arrange.rawValue,
+                                          insetTop: geo.safeAreaInsets.top + (chips.isEmpty ? 0 : 48), insetBottom: geo.safeAreaInsets.bottom,
+                                          focus: focus) { event in
+                            switch event {
+                            case .select(let id): path.append(BarRoute.expression(id))
+                            case .pour(let id): pourFor = bar.shelf.entries.first { $0.expr.id == id }
+                            case .bay(let key): here = key
+                            case .chips(let list): chips = list
+                            case .failed: nativeFailed = true
+                            }
+                        }
+                    } else {
                 BarSceneView(data: bar.data, mode: .bar(arrange: arrange.rawValue, query: search),
                              insetTop: geo.safeAreaInsets.top + (chips.isEmpty ? 0 : 48), insetBottom: geo.safeAreaInsets.bottom,
                              focus: focus) { event in
@@ -173,6 +188,8 @@ struct BarTab: View {
                     case .bay(let key): here = key
                     case .chips(let list): chips = list
                     case .failed(let message): sceneError = message
+                    }
+                }
                     }
                 }
                 .ignoresSafeArea()
