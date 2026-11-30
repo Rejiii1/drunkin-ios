@@ -11,7 +11,7 @@ struct ExpressionDetailView: View {
     @State private var exiting = false
     @State private var confirmDelete = false
     @State private var scene3DFailed = false
-    @State private var spin3D = false
+    @State private var spin3D = true
 
     var body: some View {
         if let expr = bar.data.expressionByID[exprID] {

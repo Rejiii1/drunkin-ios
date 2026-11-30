@@ -50,8 +50,23 @@ final class BarStore {
         let edits = fetch(BarCatalogEdit.self)
         let catalog = Catalog.bundled
         d.companies = BarStore.merge(catalog.companies, edits, kind: "company")
-        d.brands = BarStore.merge(catalog.brands, edits, kind: "brand")
-        d.expressions = BarStore.merge(catalog.expressions, edits, kind: "expression")
+        // Edits saved before label designs were kept (1.1.x imports) have no
+        // `label`: they keep the bundled design instead of drawing a plain one.
+        let bundledBrandLabels = Dictionary(catalog.brands.map { ($0.id, $0.label) }, uniquingKeysWith: { a, _ in a })
+        let bundledExprDesign = Dictionary(catalog.expressions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        d.brands = BarStore.merge(catalog.brands, edits, kind: "brand").map { b in
+            var b = b
+            if b.label == nil { b.label = bundledBrandLabels[b.id] ?? nil }
+            return b
+        }
+        d.expressions = BarStore.merge(catalog.expressions, edits, kind: "expression").map { e in
+            guard e.label == nil, let base = bundledExprDesign[e.id] else { return e }
+            var e = e
+            e.label = base.label
+            if e.shape == nil { e.shape = base.shape }
+            if e.cap == nil { e.cap = base.cap }
+            return e
+        }
         d.collections = BarStore.merge(catalog.collections, edits, kind: "collection")
         d.bottles = fetch(BarBottle.self).map(BarStore.value)
         d.pours = fetch(BarPour.self).map(BarStore.value).sorted { $0.pouredAt > $1.pouredAt }

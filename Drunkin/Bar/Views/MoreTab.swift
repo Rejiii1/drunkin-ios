@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct MoreTab: View {
     @Environment(BarStore.self) private var bar
+    @AppStorage("bar.quality") private var quality = "auto"
 
     var body: some View {
         NavigationStack {
@@ -27,6 +28,21 @@ struct MoreTab: View {
                         .foregroundStyle(Theme.muted)
                 }
                 .listRowBackground(Theme.card)
+                if BarScene.isAvailable {
+                    Section {
+                        Picker("3D quality", selection: $quality) {
+                            Text("Auto").tag("auto")
+                            Text("High").tag("high")
+                            Text("Medium").tag("medium")
+                            Text("Low").tag("low")
+                        }
+                    } header: {
+                        Text("3D bar")
+                    } footer: {
+                        Text("Same setting as the web app's 3D quality. High draws real glass and full decor; Medium and Low are smoother on older phones.")
+                    }
+                    .listRowBackground(Theme.card)
+                }
                 Section {
                     NavigationLink { SettingsView() } label: { Label("Settings", systemImage: "gearshape") }
                 }

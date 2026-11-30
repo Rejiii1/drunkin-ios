@@ -175,7 +175,8 @@ struct BarSceneView: UIViewRepresentable {
 
         func push() {
             guard ready, let web else { return }
-            var patch: [String: Any] = ["insetTop": Double(parent.insetTop), "insetBottom": Double(parent.insetBottom)]
+            var patch: [String: Any] = ["insetTop": Double(parent.insetTop), "insetBottom": Double(parent.insetBottom),
+                                        "quality": UserDefaults.standard.string(forKey: "bar.quality") ?? "auto"]
             switch parent.mode {
             case .bar(let arrange, let query):
                 patch["view"] = "bar"

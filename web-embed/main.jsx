@@ -82,7 +82,10 @@ class Crash extends Component {
   }
 }
 
-const quality = detectQuality();
+const autoQuality = detectQuality();
+// The app can pin a quality (Settings); 'auto' keeps the web app's own guess, but never
+// below medium: an iPhone that reads as 'low' here still runs the 3D bar.
+const qualityOf = (s) => (s.quality && s.quality !== 'auto' ? s.quality : autoQuality === 'low' ? 'medium' : autoQuality);
 
 function Bar({ s }) {
   const { data } = s;
@@ -102,8 +105,8 @@ function Bar({ s }) {
       dead={derived.deadSoldiers}
       isMatch={isMatch}
       query={q}
-      quality={quality === 'low' ? 'medium' : quality}
-      decor={quality === 'high' ? 'full' : 'some'}
+      quality={qualityOf(s)}
+      decor={qualityOf(s) === 'high' ? 'full' : 'some'}
       stoppers={blantonsMask(data.settings?.blantonsLetters)}
       arrange={s.arrange}
       focus={s.focus}
@@ -132,7 +135,7 @@ function Detail({ s }) {
   }, [data, detail.exprId]);
   if (!entry) return null;
   const bottle = data.bottles.find((b) => b.id === detail.bottleId) || entry.front || { status: 'sealed', fill: 1 };
-  return <DetailBottle entry={entry} bottle={bottle} quality={quality === 'low' ? 'medium' : quality} />;
+  return <DetailBottle entry={entry} bottle={bottle} quality={qualityOf(s)} />;
 }
 
 function App() {
@@ -149,4 +152,4 @@ window.addEventListener('error', (e) => post({ type: 'error', message: String(e.
 createRoot(document.getElementById('root')).render(<App />);
 // Local previews (web-embed/preview) hand data over before the app does.
 if (window.__DRUNKIN_PREVIEW__) set(window.__DRUNKIN_PREVIEW__);
-post({ type: 'ready', quality });
+post({ type: 'ready', quality: autoQuality });
