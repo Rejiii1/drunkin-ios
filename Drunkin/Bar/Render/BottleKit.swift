@@ -260,37 +260,37 @@ enum MeshClip {
     }
 }
 
-/// Greyscale masks for material opacity (RealityKit reads opacity from a
-/// texture's red channel).
+/// Masks for material opacity. Each mask is RGBA with the same value in every
+/// channel: a one-channel grey image came out invisible on device (iOS stores
+/// it as an alpha-only texture, whose red is 0), and RealityKit's opacity
+/// lookup reads a single channel, so every channel carries the value.
 enum TextureMask {
-    /// The image's alpha as grey; nil when the image is fully opaque.
-    static func alpha(of img: CGImage) -> CGImage? {
+    private static func make(_ img: CGImage, _ value: (UInt8, UInt8, UInt8, UInt8) -> UInt8, skipOpaque: Bool) -> CGImage? {
         let w = img.width, h = img.height
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-              let gray = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
-                                   space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
-        guard let px = ctx.data?.assumingMemoryBound(to: UInt8.self), let out = gray.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        guard let px = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
         var opaque = true
         for i in 0..<(w * h) {
-            let a = px[i * 4 + 3]
-            out[i] = a
-            if a < 250 { opaque = false }
+            let v = value(px[i * 4], px[i * 4 + 1], px[i * 4 + 2], px[i * 4 + 3])
+            if v < 250 { opaque = false }
+            px[i * 4] = v
+            px[i * 4 + 1] = v
+            px[i * 4 + 2] = v
+            px[i * 4 + 3] = v
         }
-        return opaque ? nil : gray.makeImage()
+        if skipOpaque && opaque { return nil }
+        return ctx.makeImage()
     }
 
-    /// Brightness as grey (additive glows drawn as transparency).
+    /// The image's alpha; nil when the image is fully opaque.
+    static func alpha(of img: CGImage) -> CGImage? {
+        make(img, { _, _, _, a in a }, skipOpaque: true)
+    }
+
+    /// Brightness (additive glows drawn as transparency).
     static func luminance(of img: CGImage) -> CGImage? {
-        let w = img.width, h = img.height
-        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-              let gray = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
-                                   space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
-        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
-        guard let px = ctx.data?.assumingMemoryBound(to: UInt8.self), let out = gray.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
-        for i in 0..<(w * h) { out[i] = max(px[i * 4], max(px[i * 4 + 1], px[i * 4 + 2])) }
-        return gray.makeImage()
+        make(img, { r, g, b, _ in max(r, max(g, b)) }, skipOpaque: false)
     }
 }
