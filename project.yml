@@ -32,6 +32,12 @@ targets:
         type: folder
         optional: true
         buildPhase: resources
+      # Native bottle meshes and label art, exported from the web app's bottle
+      # code by web-embed/build.sh in the TestFlight workflow.
+      - path: BottleKit
+        type: folder
+        optional: true
+        buildPhase: resources
     entitlements:
       path: Drunkin/Drunkin.entitlements
       properties:

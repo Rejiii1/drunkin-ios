@@ -1,0 +1,126 @@
+// Drives the exporter page in headless Chrome (DevTools protocol, files
+// served from disk, no web server) and writes the native renderer's assets:
+//   <out>/manifest.json
+//   <out>/meshes/<shape>-<part>.bin   u32 vertexCount, u32 indexCount,
+//                                      f32 positions[3n], f32 normals[3n], f32 uvs[2n], u32 indices[m]
+//   <out>/art/<expression>-<label|band|tag|cap>.webp
+// node run.mjs <exporter-page-dir> <out-dir>   (CHROME=path to override the browser)
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const [pageDir, outDir] = process.argv.slice(2);
+const chrome =
+  process.env.CHROME ||
+  ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome'].find((p) => fs.existsSync(p));
+if (!chrome) throw new Error('No Chrome found; set CHROME.');
+const port = 9000 + Math.floor(Math.random() * 500);
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'drunkin-export-'));
+const proc = spawn(chrome, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--enable-unsafe-swiftshader', '--use-angle=swiftshader', 'about:blank'], { stdio: 'ignore' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', webp: 'image/webp', png: 'image/png', jpg: 'image/jpeg', woff2: 'font/woff2', woff: 'font/woff', svg: 'image/svg+xml' };
+
+fs.rmSync(outDir, { recursive: true, force: true });
+fs.mkdirSync(path.join(outDir, 'meshes'), { recursive: true });
+fs.mkdirSync(path.join(outDir, 'art'), { recursive: true });
+
+function writeMesh(file, m) {
+  const p = Buffer.from(m.position, 'base64');
+  const n = Buffer.from(m.normal, 'base64');
+  const t = Buffer.from(m.uv, 'base64');
+  const i = m.index ? Buffer.from(m.index, 'base64') : Buffer.alloc(0);
+  const head = Buffer.alloc(8);
+  head.writeUInt32LE(m.count, 0);
+  head.writeUInt32LE(i.length / 4, 4);
+  fs.writeFileSync(path.join(outDir, 'meshes', file), Buffer.concat([head, p, n, t, i]));
+}
+
+try {
+  let targets;
+  for (let i = 0; i < 100; i++) {
+    try {
+      targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+      if (targets.some((t) => t.type === 'page')) break;
+    } catch {}
+    await sleep(200);
+  }
+  const ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
+  await new Promise((r) => (ws.onopen = r));
+  let id = 0;
+  const pending = new Map();
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.id && pending.has(m.id)) {
+      pending.get(m.id)(m);
+      pending.delete(m.id);
+    } else if (m.method === 'Fetch.requestPaused') {
+      const u = new URL(m.params.request.url);
+      const file = path.join(pageDir, decodeURIComponent(u.pathname === '/' ? '/index.html' : u.pathname));
+      const ok = fs.existsSync(file) && fs.statSync(file).isFile();
+      send('Fetch.fulfillRequest', {
+        requestId: m.params.requestId,
+        responseCode: ok ? 200 : 404,
+        responseHeaders: [{ name: 'Content-Type', value: types[path.extname(file).slice(1)] || 'application/octet-stream' }],
+        body: ok ? fs.readFileSync(file).toString('base64') : '',
+      });
+    } else if (m.method === 'Runtime.exceptionThrown') {
+      console.error('[page]', m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+    }
+  };
+  function send(method, params = {}) {
+    return new Promise((resolve) => {
+      const i = ++id;
+      pending.set(i, resolve);
+      ws.send(JSON.stringify({ id: i, method, params }));
+    });
+  }
+  const call = async (expr) => {
+    const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+    if (r.result?.exceptionDetails) throw new Error(`${expr}: ${r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text}`);
+    return r.result.result.value;
+  };
+  await send('Runtime.enable');
+  await send('Fetch.enable', { patterns: [{ urlPattern: 'http://export.drunkin/*' }] });
+  await send('Page.navigate', { url: 'http://export.drunkin/index.html' });
+  for (let i = 0; i < 300 && !(await call('!!window.drunkinExport')); i++) await sleep(200);
+  console.log('exporter ready:', JSON.stringify(await call('window.drunkinExport.ready()')));
+
+  const manifest = { version: 1, shapes: {}, expressions: {} };
+  for (const key of await call('window.drunkinExport.shapes()')) {
+    const s = await call(`window.drunkinExport.shape(${JSON.stringify(key)})`);
+    const meshes = {};
+    for (const [part, m] of Object.entries(s.meshes)) {
+      if (!m) continue;
+      const file = `${key}-${part}.bin`;
+      writeMesh(file, m);
+      meshes[part] = file;
+    }
+    manifest.shapes[key] = { ...s, meshes };
+  }
+  let n = 0;
+  for (const eid of await call('window.drunkinExport.expressions()')) {
+    const e = await call(`window.drunkinExport.expression(${JSON.stringify(eid)})`);
+    const out = { ...e };
+    for (const part of ['label', 'band', 'tag', 'cap']) {
+      if (!e[part]) {
+        out[part] = null;
+        continue;
+      }
+      const file = `${eid}-${part}.webp`;
+      fs.writeFileSync(path.join(outDir, 'art', file), Buffer.from(e[part], 'base64'));
+      out[part] = file;
+    }
+    manifest.expressions[eid] = out;
+    n++;
+  }
+  fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest));
+  console.log(`exported ${Object.keys(manifest.shapes).length} shapes, ${n} expressions`);
+  ws.close();
+} finally {
+  proc.kill();
+  await sleep(300);
+  try {
+    fs.rmSync(profile, { recursive: true, force: true });
+  } catch {}
+}

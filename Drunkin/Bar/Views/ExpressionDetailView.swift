@@ -33,7 +33,14 @@ struct ExpressionDetailView: View {
         let current = live.first { $0.id == selected } ?? entry?.front ?? live.first
         let pours = bar.data.pours.filter { bar.data.expressionID(of: $0) == exprID }
         return List {
-            if BarScene.isAvailable && !scene3DFailed && spin3D {
+            if NativeBottleView.isAvailable {
+                Section {
+                    NativeBottleView(exprID: exprID, bottle: current)
+                        .frame(height: 380)
+                        .listRowInsets(EdgeInsets())
+                }
+                .listRowBackground(Color.clear)
+            } else if BarScene.isAvailable && !scene3DFailed && spin3D {
                 Section {
                     BarSceneView(data: bar.data, mode: .detail(exprID: exprID, bottleID: current?.id)) { event in
                         if case .failed = event { scene3DFailed = true }
@@ -44,7 +51,7 @@ struct ExpressionDetailView: View {
                 .listRowBackground(Color.clear)
             }
             Section {
-                header(expr, brand, current, show2D: !spin3D || scene3DFailed)
+                header(expr, brand, current, show2D: !NativeBottleView.isAvailable && (!spin3D || scene3DFailed))
             }
             .listRowBackground(Color.clear)
 

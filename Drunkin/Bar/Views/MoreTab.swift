@@ -350,6 +350,7 @@ struct BarSettingsView: View {
     @AppStorage("bar.quality") private var quality = "auto"
     @AppStorage("bar.decor") private var decor = "auto"
     @AppStorage("bar.showcases") private var showcases = true
+    @AppStorage("bar.showFPS") private var showFPS = false
     @State private var newPerson = ""
 
     var body: some View {
@@ -369,6 +370,9 @@ struct BarSettingsView: View {
                         Text("Off").tag("off")
                     }
                     Toggle("Collection showcases", isOn: $showcases)
+                }
+                if NativeBottleView.isAvailable {
+                    Toggle("Show frame rate", isOn: $showFPS)
                 }
             }
             .listRowBackground(Theme.card)
