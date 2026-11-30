@@ -34,4 +34,20 @@ enum ImageTools {
         guard let jpeg = image.jpegData(compressionQuality: 0.78), jpeg.count <= Limits.avatarBytes else { return nil }
         return jpeg
     }
+
+    /// A photo shrunk to fit `maxPixels` on its long side, re-encoded as JPEG
+    /// with all metadata (EXIF, GPS) dropped. Reads WebP, HEIC, PNG and JPEG.
+    static func photoJPEG(from data: Data, maxPixels: Int = 1600, maxBytes: Int = 15_000_000) -> Data? {
+        guard data.count <= maxBytes else { return nil }
+        let opts = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let src = CGImageSourceCreateWithData(data as CFData, opts), CGImageSourceGetCount(src) > 0 else { return nil }
+        let thumbOpts = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+        ] as CFDictionary
+        guard let thumb = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts) else { return nil }
+        return UIImage(cgImage: thumb).jpegData(compressionQuality: 0.8)
+    }
 }

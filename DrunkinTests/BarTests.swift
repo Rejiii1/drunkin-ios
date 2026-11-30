@@ -221,6 +221,60 @@ final class BarTests: XCTestCase {
         XCTAssertEqual(b.data.bottles.count, 2)
     }
 
+    /// The web app keeps a boolean `glass` and style names in label objects,
+    /// and one bad row must not sink the whole file.
+    func testImportToleratesOddLabelValuesAndBadRows() throws {
+        let json = """
+        {"app":"drunkin","format":1,
+         "brands":[{"id":"sample-brand","companyId":"sample-co","name":"Sample Brand","label":{"style":"classic","glass":true,"bg":"#112233"},"cap":"#000000","wax":false}],
+         "companies":[{"id":"sample-co","name":"Sample Co","sort":1}],
+         "expressions":[{"id":"sample-x","brandId":"sample-brand","name":"X","type":"rye","proof":100,"label":{"style":"knob","glass":false,"series":"LIMITED"},"flavor":[1,2,3,4,5,0,1,2]}],
+         "bottles":[{"id":1,"expressionId":"sample-x","status":"open","fill":0.5,"sizeMl":750},
+                    {"id":2,"expressionId":null,"status":"open"},
+                    "garbage",
+                    {"id":3,"expressionId":"sample-x","status":"sealed","fill":1,"sizeMl":750}],
+         "settings":{"blantonsLetters":"...N.O..","guestShowSealed":false,"pantry":[],"defaultPour":1.5}}
+        """
+        let s = store()
+        let sum = try s.importAny(Data(json.utf8))
+        XCTAssertEqual(sum.bottles, 2)
+        XCTAssertEqual(sum.skipped, 2)
+        XCTAssertEqual(s.data.expressionByID["sample-x"]?.series, "LIMITED")
+        XCTAssertEqual(s.data.brandByID["sample-brand"]?.colors?.bg, "#112233")
+        XCTAssertEqual(s.shelf.entries.first { $0.expr.id == "sample-x" }?.backups.count, 1)
+    }
+
+    func testImportsTheWebAppZip() throws {
+        let s = store()
+        let zip = Self.storedZip([("drunkin.json", Data(webExport.utf8)), ("photos/0123456789abcdef.jpg", Data([1, 2, 3]))])
+        XCTAssertTrue(ZipReader.isZip(zip))
+        let sum = try s.importAny(zip)
+        XCTAssertEqual(sum.bottles, 2)
+        XCTAssertEqual(s.data.pours.count, 2)
+    }
+
+    /// A stored (uncompressed) zip, like the web app writes. CRCs are left at 0;
+    /// the reader doesn't check them.
+    static func storedZip(_ entries: [(String, Data)]) -> Data {
+        func le16(_ v: Int) -> [UInt8] { [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)] }
+        func le32(_ v: Int) -> [UInt8] { le16(v & 0xFFFF) + le16((v >> 16) & 0xFFFF) }
+        var out: [UInt8] = []
+        var central: [UInt8] = []
+        for (name, data) in entries {
+            let n = Array(name.utf8)
+            let offset = out.count
+            out += le32(0x04034B50) + le16(20) + le16(0x0800) + le16(0) + le16(0) + le16(0) + le32(0)
+            out += le32(data.count) + le32(data.count) + le16(n.count) + le16(0) + n + Array(data)
+            central += le32(0x02014B50) + le16(20) + le16(20) + le16(0x0800) + le16(0) + le16(0) + le16(0) + le32(0)
+            central += le32(data.count) + le32(data.count) + le16(n.count) + le16(0) + le16(0) + le16(0) + le16(0) + le32(0)
+            central += le32(offset) + n
+        }
+        let dirStart = out.count
+        out += central
+        out += le32(0x06054B50) + le16(0) + le16(0) + le16(entries.count) + le16(entries.count) + le32(central.count) + le32(dirStart) + le16(0)
+        return Data(out)
+    }
+
     func testRejectsOtherFiles() {
         XCTAssertThrowsError(try store().importAny(Data("{\"hello\":1}".utf8)))
         XCTAssertThrowsError(try store().importAny(Data("not json".utf8)))

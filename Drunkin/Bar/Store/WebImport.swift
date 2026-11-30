@@ -6,9 +6,20 @@ import Foundation
 /// it (matched by the web app's numeric ids) instead of duplicating.
 /// Photos aren't in the JSON export and are skipped.
 struct WebExport: Decodable {
+    /// Label colors. The web app also keeps non-color values here (a `glass`
+    /// flag, style names), so each field is read only if it's a string.
     struct Label: Decodable {
         var bg: String?, ink: String?, accent: String?, band: String?, collar: String?
         var nameInk: String?, bandInk: String?, glass: String?, series: String?
+
+        private enum K: String, CodingKey { case bg, ink, accent, band, collar, nameInk, bandInk, glass, series }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: K.self)
+            func str(_ k: K) -> String? { (try? c.decodeIfPresent(String.self, forKey: k)) ?? nil }
+            bg = str(.bg); ink = str(.ink); accent = str(.accent); band = str(.band); collar = str(.collar)
+            nameInk = str(.nameInk); bandInk = str(.bandInk); glass = str(.glass); series = str(.series)
+        }
 
         var colors: LabelColors {
             LabelColors(bg: bg, ink: ink, accent: accent, band: band, collar: collar, nameInk: nameInk, bandInk: bandInk, glass: glass)
@@ -29,7 +40,7 @@ struct WebExport: Decodable {
         var id: Int, expressionId: String, status: String?, fill: Double?, sizeMl: Int?
         var purchasedAt: String?, price: Double?, store: String?, openedAt: String?, killedAt: String?
         var pick: String?, barrel: String?, notes: String?, isDefault: Bool?
-        var exit: String?, exitNote: String?, exitPrice: Double?, createdAt: String?
+        var exit: String?, exitNote: String?, exitPrice: Double?, createdAt: String?, photo: String?
     }
     struct Pour: Decodable {
         var id: Int, bottleId: Int?, expressionId: String?, pouredAt: String, oz: Double?, style: String?
@@ -41,7 +52,7 @@ struct WebExport: Decodable {
     struct Wish: Decodable {
         var id: Int, expressionId: String?, name: String?, brandName: String?, priority: String?
         var targetPrice: Double?, seenPrice: Double?, notes: String?, foundAt: String?, createdAt: String?
-        var sightings: [WebSighting]?
+        var sightings: Lossy<WebSighting>?
     }
     struct Note: Decodable { var rating: Double?; var notes: String? }
     struct Flight: Decodable {
@@ -53,17 +64,40 @@ struct WebExport: Decodable {
     struct Settings: Decodable { var blantonsLetters: String? }
 
     var app: String?
-    var companies: [Company]?
-    var brands: [Brand]?
-    var expressions: [Expression]?
-    var bottles: [Bottle]?
-    var pours: [Pour]?
-    var people: [Person]?
-    var wishlist: [Wish]?
-    var flights: [Flight]?
-    var collections: [Collection]?
-    var blends: [Blend]?
+    var companies: Lossy<Company>?
+    var brands: Lossy<Brand>?
+    var expressions: Lossy<Expression>?
+    var bottles: Lossy<Bottle>?
+    var pours: Lossy<Pour>?
+    var people: Lossy<Person>?
+    var wishlist: Lossy<Wish>?
+    var flights: Lossy<Flight>?
+    var collections: Lossy<Collection>?
+    var blends: Lossy<Blend>?
     var settings: Settings?
+}
+
+/// An array that skips elements it can't read instead of failing the whole file.
+struct Lossy<T: Decodable>: Decodable {
+    var items: [T] = []
+    var skipped = 0
+
+    /// Decodes anything (it reads nothing), so a bad element is stepped over.
+    private struct Skip: Decodable {
+        init(from decoder: Decoder) throws {}
+    }
+
+    init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        while !c.isAtEnd {
+            if let v = try? c.decode(T.self) {
+                items.append(v)
+            } else {
+                skipped += 1
+                if (try? c.decode(Skip.self)) == nil { break }
+            }
+        }
+    }
 }
 
 enum WebImportError: LocalizedError {
@@ -83,6 +117,7 @@ struct WebImportSummary: Equatable {
     var wishes = 0
     var flights = 0
     var catalog = 0
+    var skipped = 0
 }
 
 /// The web app writes dates as `YYYY-MM-DD`, SQLite `YYYY-MM-DD HH:MM:SS` (UTC)
@@ -111,30 +146,33 @@ enum WebDate {
 
 extension BarStore {
     @discardableResult
-    func importWebExport(_ raw: Data) throws -> WebImportSummary {
+    func importWebExport(_ raw: Data, photos: [String: Data] = [:]) throws -> WebImportSummary {
         guard raw.count <= 200_000_000 else { throw WebImportError.tooBig }
         guard let x = try? JSONDecoder().decode(WebExport.self, from: raw),
               x.app == nil || x.app == "drunkin",
-              x.bottles != nil || x.expressions != nil else { throw WebImportError.notAnExport }
+              x.bottles != nil || x.expressions != nil, x.app != nil || x.companies != nil else { throw WebImportError.notAnExport }
         var sum = WebImportSummary()
+        sum.skipped = [x.companies?.skipped, x.brands?.skipped, x.expressions?.skipped, x.bottles?.skipped, x.pours?.skipped,
+                       x.people?.skipped, x.wishlist?.skipped, x.flights?.skipped, x.collections?.skipped, x.blends?.skipped]
+            .compactMap { $0 }.reduce(0, +)
         let bundled = Catalog.bundled
 
         // Catalog: only what differs from the bundled catalog is stored.
         let bundledCompanies = Dictionary(bundled.companies.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        for c in (x.companies ?? []).prefix(BarLimits.catalog) {
+        for c in (x.companies?.items ?? []).prefix(BarLimits.catalog) {
             let v = CompanyInfo(id: c.id, name: c.name, sort: c.sort).sanitized()
             guard !v.id.isEmpty, bundledCompanies[v.id]?.sanitized() != v else { continue }
             saveCatalogQuietly(v, kind: "company"); sum.catalog += 1
         }
         let bundledBrands = Dictionary(bundled.brands.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        for b in (x.brands ?? []).prefix(BarLimits.catalog) {
+        for b in (x.brands?.items ?? []).prefix(BarLimits.catalog) {
             let v = BrandInfo(id: b.id, company: b.companyId ?? "other", name: b.name, colors: b.label?.colors, cap: b.cap,
                               wax: b.wax == true ? true : nil).sanitized()
             guard !v.id.isEmpty, bundledBrands[v.id]?.sanitized() != v else { continue }
             saveCatalogQuietly(v, kind: "brand"); sum.catalog += 1
         }
         let bundledExprs = Dictionary(bundled.expressions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        for e in (x.expressions ?? []).prefix(BarLimits.catalog) {
+        for e in (x.expressions?.items ?? []).prefix(BarLimits.catalog) {
             var v = ExpressionInfo(
                 id: e.id, brand: e.brandId ?? "other", name: e.name, type: e.type ?? "other", proof: e.proof, age: e.age,
                 mashBill: e.mashBill.nonEmpty, distillery: e.distillery.nonEmpty, finish: e.finish.nonEmpty, msrp: e.msrp,
@@ -152,7 +190,7 @@ extension BarStore {
             saveCatalogQuietly(v, kind: "expression"); sum.catalog += 1
         }
         let bundledCollections = Dictionary(bundled.collections.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        for c in (x.collections ?? []).prefix(BarLimits.catalog) {
+        for c in (x.collections?.items ?? []).prefix(BarLimits.catalog) {
             let v = CollectionInfo(id: c.id, name: c.name, blurb: c.blurb, showcase: c.showcase, company: c.companyId,
                                    items: c.items ?? []).sanitized()
             guard !v.id.isEmpty, bundledCollections[v.id]?.sanitized() != v else { continue }
@@ -162,7 +200,7 @@ extension BarStore {
         // People, bottles, flights, pours, wishes: matched by legacy id.
         var personIDs: [Int: String] = [:]
         let people = legacyMap(BarPerson.self)
-        for p in (x.people ?? []).prefix(500) {
+        for p in (x.people?.items ?? []).prefix(500) {
             let o = people[p.id] ?? insertQuietly(BarPerson.self)
             if o.uuid == nil { o.uuid = UUID() }
             o.legacyID = Int64(p.id)
@@ -173,7 +211,7 @@ extension BarStore {
 
         var bottleIDs: [Int: String] = [:]
         let bottles = legacyMap(BarBottle.self)
-        for b in (x.bottles ?? []).prefix(BarLimits.bottles) {
+        for b in (x.bottles?.items ?? []).prefix(BarLimits.bottles) {
             let o = bottles[b.id] ?? insertQuietly(BarBottle.self)
             var v = BottleValue(
                 id: (o.uuid ?? UUID()).uuidString, legacyID: b.id, expressionID: b.expressionId,
@@ -185,13 +223,16 @@ extension BarStore {
             ).sanitized()
             v.updatedAt = Date()
             BarStore.apply(v, to: o)
+            if let name = b.photo, let bytes = photos["photos/" + name] ?? photos[name], let jpeg = ImageTools.photoJPEG(from: bytes) {
+                o.photo = jpeg
+            }
             bottleIDs[b.id] = v.id
             sum.bottles += 1
         }
 
         var flightIDs: [Int: String] = [:]
         let flights = legacyMap(BarFlight.self)
-        for f in (x.flights ?? []).prefix(BarLimits.flights) {
+        for f in (x.flights?.items ?? []).prefix(BarLimits.flights) {
             let o = flights[f.id] ?? insertQuietly(BarFlight.self)
             if o.uuid == nil { o.uuid = UUID() }
             var notes: [String: FlightNote] = [:]
@@ -211,7 +252,7 @@ extension BarStore {
         }
 
         let pours = legacyMap(BarPour.self)
-        for p in (x.pours ?? []).prefix(BarLimits.pours) {
+        for p in (x.pours?.items ?? []).prefix(BarLimits.pours) {
             let o = pours[p.id] ?? insertQuietly(BarPour.self)
             let v = PourValue(
                 id: (o.uuid ?? UUID()).uuidString, legacyID: p.id, bottleID: p.bottleId.flatMap { bottleIDs[$0] },
@@ -225,13 +266,13 @@ extension BarStore {
         }
 
         let wishes = legacyMap(BarWish.self)
-        for w in (x.wishlist ?? []).prefix(BarLimits.wishes) {
+        for w in (x.wishlist?.items ?? []).prefix(BarLimits.wishes) {
             let o = wishes[w.id] ?? insertQuietly(BarWish.self)
             let v = WishValue(
                 id: (o.uuid ?? UUID()).uuidString, legacyID: w.id, expressionID: w.expressionId, name: w.name ?? "",
                 brandName: w.brandName ?? "", priority: WishPriority(rawValue: w.priority ?? "") ?? .want,
                 targetPrice: w.targetPrice, seenPrice: w.seenPrice, notes: w.notes ?? "",
-                sightings: (w.sightings ?? []).map { Sighting(at: WebDate.parse($0.at), store: $0.store ?? "", price: $0.price, note: $0.note ?? "") },
+                sightings: (w.sightings?.items ?? []).map { Sighting(at: WebDate.parse($0.at), store: $0.store ?? "", price: $0.price, note: $0.note ?? "") },
                 foundAt: WebDate.parse(w.foundAt), createdAt: WebDate.parse(w.createdAt)
             ).sanitized()
             BarStore.apply(v, to: o)
@@ -239,10 +280,10 @@ extension BarStore {
         }
 
         // Infinity bottles: replace what came from this export for each bottle.
-        let importedBlendBottles = Set((x.blends ?? []).compactMap { bottleIDs[$0.bottleId] })
+        let importedBlendBottles = Set((x.blends?.items ?? []).compactMap { bottleIDs[$0.bottleId] })
         let r = NSFetchRequest<BarBlendPart>(entityName: "BarBlendPart")
         for o in (try? context.fetch(r)) ?? [] where importedBlendBottles.contains(o.bottleID ?? "") { context.delete(o) }
-        for bl in (x.blends ?? []).prefix(BarLimits.bottles) {
+        for bl in (x.blends?.items ?? []).prefix(BarLimits.bottles) {
             guard let b = bottleIDs[bl.bottleId] else { continue }
             let o = insertQuietly(BarBlendPart.self)
             o.uuid = UUID()
@@ -339,6 +380,12 @@ extension BarStore {
     /// Imports either this app's backup or the web app's export.
     @discardableResult
     func importAny(_ raw: Data) throws -> WebImportSummary {
+        if ZipReader.isZip(raw) {
+            let files = (try? ZipReader.entries(raw) { $0.hasSuffix(".json") || $0.hasPrefix("photos/") }) ?? [:]
+            let jsonName = files.keys.first { $0 == "drunkin.json" || $0.hasSuffix("/drunkin.json") } ?? files.keys.first { $0.hasSuffix(".json") }
+            guard let jsonName, let json = files[jsonName] else { throw WebImportError.notAnExport }
+            return try importWebExport(json, photos: files.filter { $0.key.hasPrefix("photos/") })
+        }
         if let b = try? BarJSON.decoder.decode(BarBackup.self, from: raw), b.format == "drunkin.ios-backup" {
             guard b.version <= 1 else { throw WebImportError.notAnExport }
             return importBackup(b)

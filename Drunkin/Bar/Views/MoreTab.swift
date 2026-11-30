@@ -296,7 +296,7 @@ struct ImportWebView: View {
     var body: some View {
         List {
             Section {
-                Text("In the Drunkin web app, open More → Settings → Export and save the JSON file. Then pick it here. Your bottles, tasting log, hunt list, flights, collections and edits come over. Importing the same file again updates instead of duplicating. Photos aren't part of the JSON export.")
+                Text("In the Drunkin web app, open More → Settings and download the export (the .zip brings your bottle photos too; the .json works without them). Then pick it here from Files. Your bottles, tasting log, hunt list, flights, collections and edits come over. Importing the same file again updates instead of duplicating.")
                     .foregroundStyle(Theme.muted)
                 Button { picking = true } label: { Label("Choose export file", systemImage: "doc") }
                     .disabled(busy)
@@ -308,7 +308,7 @@ struct ImportWebView: View {
         .screen()
         .navigationTitle("Import")
         .navigationBarTitleDisplayMode(.inline)
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.json]) { r in
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.json, .zip]) { r in
             guard case .success(let url) = r else { return }
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -316,7 +316,7 @@ struct ImportWebView: View {
             defer { busy = false }
             do {
                 let s = try bar.importAny(Data(contentsOf: url))
-                result = "Imported \(s.bottles) bottles, \(s.pours) pours, \(s.wishes) hunt entries and \(s.flights) flights."
+                result = "Imported \(s.bottles) bottles, \(s.pours) pours, \(s.wishes) hunt entries and \(s.flights) flights." + (s.skipped > 0 ? " \(s.skipped) entries couldn't be read and were skipped." : "")
             } catch {
                 result = (error as? LocalizedError)?.errorDescription ?? "Couldn't read that file."
             }
