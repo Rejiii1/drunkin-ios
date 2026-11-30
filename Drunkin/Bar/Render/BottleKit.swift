@@ -143,16 +143,31 @@ enum BottleKit {
     /// Label art; `maxPixels` downsamples it (the shelf draws bottles small,
     /// the bottle page uses it full size).
     static func texture(_ file: String?, maxPixels: Int? = nil) -> TextureResource? {
+        art(file, maxPixels: maxPixels)?.color
+    }
+
+    /// The art's transparency as its own greyscale texture. RealityKit takes a
+    /// material's opacity from a texture's first (red) channel, not its alpha,
+    /// so passing the colour image made dark and blue print see-through.
+    static func alpha(_ file: String?, maxPixels: Int? = nil) -> TextureResource? {
+        art(file, maxPixels: maxPixels)?.alpha
+    }
+
+    private static var artCache: [String: (color: TextureResource, alpha: TextureResource?)] = [:]
+
+    private static func art(_ file: String?, maxPixels: Int?) -> (color: TextureResource, alpha: TextureResource?)? {
         guard let file else { return nil }
         let key = "\(file)@\(maxPixels ?? 0)"
-        if let t = textureCache[key] { return t }
+        if let t = artCache[key] { return t }
         guard let url = root?.appendingPathComponent("art").appendingPathComponent(file),
               let src = CGImageSourceCreateWithURL(url as CFURL, nil),
               let img = maxPixels.map({ CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                                                                  kCGImageSourceThumbnailMaxPixelSize: $0] as CFDictionary) }) ?? CGImageSourceCreateImageAtIndex(src, 0, nil),
               let tex = try? TextureResource.generate(from: img, options: .init(semantic: .color)) else { return nil }
-        textureCache[key] = tex
-        return tex
+        let mask = TextureMask.alpha(of: img).flatMap { try? TextureResource.generate(from: $0, options: .init(semantic: .raw)) }
+        let out = (tex, mask)
+        artCache[key] = out
+        return out
     }
 
     /// Frees cached GPU resources (memory warnings).
@@ -160,6 +175,7 @@ enum BottleKit {
         meshCache.removeAll()
         liquidCache.removeAll()
         textureCache.removeAll()
+        artCache.removeAll()
     }
 }
 
@@ -241,5 +257,40 @@ enum MeshClip {
             if let l = last, let f = firstRim { idx.append(contentsOf: [c, f, l]) }
         }
         return BottleKit.MeshData(positions: pos, normals: nor, uvs: uv, indices: idx)
+    }
+}
+
+/// Greyscale masks for material opacity (RealityKit reads opacity from a
+/// texture's red channel).
+enum TextureMask {
+    /// The image's alpha as grey; nil when the image is fully opaque.
+    static func alpha(of img: CGImage) -> CGImage? {
+        let w = img.width, h = img.height
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let gray = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                   space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let px = ctx.data?.assumingMemoryBound(to: UInt8.self), let out = gray.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        var opaque = true
+        for i in 0..<(w * h) {
+            let a = px[i * 4 + 3]
+            out[i] = a
+            if a < 250 { opaque = false }
+        }
+        return opaque ? nil : gray.makeImage()
+    }
+
+    /// Brightness as grey (additive glows drawn as transparency).
+    static func luminance(of img: CGImage) -> CGImage? {
+        let w = img.width, h = img.height
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let gray = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                   space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let px = ctx.data?.assumingMemoryBound(to: UInt8.self), let out = gray.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        for i in 0..<(w * h) { out[i] = max(px[i * 4], max(px[i * 4 + 1], px[i * 4 + 2])) }
+        return gray.makeImage()
     }
 }

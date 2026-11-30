@@ -69,12 +69,16 @@ enum BottleEntity {
 
     /// Labels keep their partly transparent print (paper bands, foil, fine
     /// type); they're drawn after the glass (see `make`), as in the web app.
-    static func paper(_ tex: TextureResource?, clear: Bool, tint: UIColor? = nil, dim: Bool, roughness: Float? = nil) -> PhysicallyBasedMaterial {
+    static func paper(_ tex: TextureResource?, mask: TextureResource? = nil, clear: Bool, tint: UIColor? = nil, dim: Bool, roughness: Float? = nil) -> PhysicallyBasedMaterial {
         var m = PhysicallyBasedMaterial()
         if let tex {
             m.baseColor = .init(tint: tint ?? .white, texture: .init(tex))
-            m.blending = .transparent(opacity: .init(scale: dim ? 0.12 : 1, texture: .init(tex)))
-            m.opacityThreshold = 0.02
+            if let mask {
+                m.blending = .transparent(opacity: .init(scale: dim ? 0.12 : 1, texture: .init(mask)))
+                m.opacityThreshold = 0.02
+            } else if dim {
+                m.blending = .transparent(opacity: 0.12)
+            }
         } else {
             m.baseColor = .init(tint: tint ?? UIColor(white: 0.93, alpha: 1))
         }
@@ -141,12 +145,12 @@ enum BottleEntity {
         if fill > 0.005 { part("liquid", BottleKit.liquid(s, fill: fill), liquid(art.liquid, shape: s, dim: dim)) }
         part("glass", BottleKit.mesh(s.meshes["glass"]), glass(s, empty: empty, dim: dim))
         part("label", BottleKit.mesh(s.meshes["label"]),
-             paper(BottleKit.texture(art.label, maxPixels: px), clear: art.labelClear, tint: s.shelfLabel.map { color($0) }, dim: dim))
+             paper(BottleKit.texture(art.label, maxPixels: px), mask: BottleKit.alpha(art.label, maxPixels: px), clear: art.labelClear, tint: s.shelfLabel.map { color($0) }, dim: dim))
         if s.meshes["band"] != nil {
-            part("band", BottleKit.mesh(s.meshes["band"]), paper(BottleKit.texture(art.band, maxPixels: px), clear: art.bandClear, dim: dim, roughness: 0.8))
+            part("band", BottleKit.mesh(s.meshes["band"]), paper(BottleKit.texture(art.band, maxPixels: px), mask: BottleKit.alpha(art.band, maxPixels: px), clear: art.bandClear, dim: dim, roughness: 0.8))
         }
         if let tk = art.tagKind, art.tag != nil {
-            part("tag", BottleKit.mesh(s.meshes[tk == "cask" ? "tagCask" : "tagCard"]), paper(BottleKit.texture(art.tag, maxPixels: px), clear: false, dim: dim, roughness: 0.85))
+            part("tag", BottleKit.mesh(s.meshes[tk == "cask" ? "tagCask" : "tagCard"]), paper(BottleKit.texture(art.tag, maxPixels: px), mask: BottleKit.alpha(art.tag, maxPixels: px), clear: false, dim: dim, roughness: 0.85))
         }
         let capMat: Material = s.cap.glass ? stopperGlass(dim: dim) : cap(kind: s.cap.kind, color: art.capColor, art: BottleKit.texture(art.cap, maxPixels: px), dim: dim)
         part("cap", BottleKit.mesh(s.meshes["cap"]), capMat)

@@ -133,15 +133,16 @@ enum RoomBuilder {
             color.getRed(&r, green: &g, blue: &b, alpha: &a)
             color = UIColor(red: r * CGFloat(tint.x), green: g * CGFloat(tint.y), blue: b * CGFloat(tint.z), alpha: 1)
         }
+        let map = m.map.flatMap { texture($0, s, .color) }
         if m.type == "MeshBasicMaterial" {
             var u = UnlitMaterial()
-            if let id = m.map, let tex = texture(id, s, glow: m.additive) {
-                u.color = .init(tint: color, texture: tx(tex))
-            } else {
-                u.color = .init(tint: color)
-            }
+            u.color = map.map { .init(tint: color, texture: tx($0)) } ?? .init(tint: color)
             if m.additive {
-                u.blending = .transparent(opacity: .init(scale: min(1, m.opacity * 1.4), texture: m.map.flatMap { texture($0, s, glow: true) }.map { tx($0) }))
+                // Brightness becomes coverage, so black stays invisible as it does added.
+                let lum = m.map.flatMap { texture($0, s, .luminance) }
+                u.blending = .transparent(opacity: .init(scale: min(1, m.opacity), texture: lum.map { tx($0) }))
+            } else if let mask = m.map.flatMap({ texture($0, s, .alpha) }) {
+                u.blending = .transparent(opacity: .init(scale: m.opacity, texture: tx(mask)))
             } else if m.transparent || m.opacity < 1 {
                 u.blending = .transparent(opacity: .init(floatLiteral: m.opacity))
             }
@@ -149,60 +150,56 @@ enum RoomBuilder {
             return u
         }
         var p = PhysicallyBasedMaterial()
-        if let id = m.map, let tex = texture(id, s, glow: false) {
-            p.baseColor = .init(tint: color, texture: tx(tex))
-        } else {
-            p.baseColor = .init(tint: color)
-        }
-        p.roughness = .init(floatLiteral: m.roughness)
+        // Thin clear glass (decor glassware): no diffuse colour of its own, only
+        // reflections, or it reads as frosted (same as the bottles).
+        let glassy = m.transparent && m.opacity < 0.35 && m.map == nil && m.metalness < 0.1
+        p.baseColor = map.map { .init(tint: color, texture: tx($0)) } ?? .init(tint: glassy ? UIColor(white: 0.04, alpha: 1) : color)
+        p.roughness = .init(floatLiteral: glassy ? 0.02 : m.roughness)
         p.metallic = .init(floatLiteral: m.metalness)
-        p.clearcoat = .init(floatLiteral: m.clearcoat)
-        if let id = m.normalMap, let tex = texture(id, s, glow: false, semantic: .normal) { p.normal = .init(texture: tx(tex)) }
+        p.clearcoat = .init(floatLiteral: glassy ? 1 : m.clearcoat)
+        if glassy { p.specular = 1.0 }
+        if let id = m.normalMap, let tex = texture(id, s, .normal) { p.normal = .init(texture: tx(tex)) }
         if let e = m.emissive, e != "#000000", m.emissiveIntensity > 0 {
             p.emissiveColor = .init(color: BottleEntity.color(e))
             p.emissiveIntensity = m.emissiveIntensity
         }
-        if m.transparent && m.opacity < 0.999 {
-            p.blending = .transparent(opacity: .init(floatLiteral: m.opacity))
+        if m.transparent {
+            if let mask = m.map.flatMap({ texture($0, s, .alpha) }) {
+                p.blending = .transparent(opacity: .init(scale: m.opacity, texture: tx(mask)))
+            } else if m.opacity < 0.999 {
+                p.blending = .transparent(opacity: .init(floatLiteral: glassy ? max(m.opacity, 0.12) : m.opacity))
+            }
+        } else if m.alphaTest > 0, let mask = m.map.flatMap({ texture($0, s, .alpha) }) {
+            p.blending = .transparent(opacity: .init(scale: 1, texture: tx(mask)))
+            p.opacityThreshold = m.alphaTest
         }
-        if m.alphaTest > 0 { p.opacityThreshold = m.alphaTest }
         p.faceCulling = m.doubleSided ? .none : (m.backSide ? .front : .back)
         return p
     }
 
-    static func texture(_ id: String, _ s: RoomScene, glow: Bool, semantic: TextureResource.Semantic = .color) -> TextureResource? {
-        let key = "\(id)|\(glow)"
+    enum TexKind: String { case color, alpha, luminance, normal }
+
+    static func texture(_ id: String, _ s: RoomScene, _ kind: TexKind) -> TextureResource? {
+        let key = "\(id)|\(kind.rawValue)"
         if let t = textureCache[key] { return t }
         guard let t = s.textures[id], let comma = t.url.firstIndex(of: ","),
               let data = Data(base64Encoded: String(t.url[t.url.index(after: comma)...])),
               let src = CGImageSourceCreateWithData(data as CFData, nil),
               var img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
-        if glow, let keyed = luminanceKeyed(img) { img = keyed }
         if t.wrap, t.repeat_.count == 2, t.repeat_[0] > 1.01 || t.repeat_[1] > 1.01, let tiled = tile(img, Int(t.repeat_[0].rounded()), Int(t.repeat_[1].rounded())) {
             img = tiled
         }
-        guard let tex = try? TextureResource.generate(from: img, options: .init(semantic: semantic)) else { return nil }
+        let out: CGImage?
+        switch kind {
+        case .color, .normal: out = img
+        case .alpha: out = TextureMask.alpha(of: img)
+        case .luminance: out = TextureMask.luminance(of: img)
+        }
+        guard let out else { return nil }
+        let semantic: TextureResource.Semantic = kind == .color ? .color : kind == .normal ? .normal : .raw
+        guard let tex = try? TextureResource.generate(from: out, options: .init(semantic: semantic)) else { return nil }
         textureCache[key] = tex
         return tex
-    }
-
-    /// Additive glows are drawn as normal transparency: brightness becomes alpha.
-    private static func luminanceKeyed(_ img: CGImage) -> CGImage? {
-        let w = img.width, h = img.height
-        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
-        guard let px = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
-        for i in 0..<(w * h) {
-            let r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2], a = px[i * 4 + 3]
-            let lum = UInt8(min(255, (Int(max(r, max(g, b))) * Int(a)) / 255))
-            px[i * 4 + 3] = lum
-            // keep premultiplied: colour can't exceed alpha
-            px[i * 4] = min(r, lum)
-            px[i * 4 + 1] = min(g, lum)
-            px[i * 4 + 2] = min(b, lum)
-        }
-        return ctx.makeImage()
     }
 
     /// RealityKit has no texture repeat on a material; bake it in.
