@@ -70,7 +70,13 @@ jobs:
           path: web-src
           persist-credentials: false
 
-      - name: Build the 3D bar
+      - name: Set up Node (the bottle exporter needs Node 22)
+        if: ${{ env.HAS_WEB_TOKEN == 'true' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build the 3D bar and bottle kit
         if: ${{ env.HAS_WEB_TOKEN == 'true' }}
         run: |
           cd web-src && npm ci --no-audit --no-fund --ignore-scripts && cd ..
