@@ -113,6 +113,11 @@ struct BarTab: View {
     @AppStorage("bar.arrange") private var arrange: Arrange = .company
     @State private var search = ""
     @State private var path = NavigationPath()
+    @AppStorage("bar.mode") private var mode = "3d"
+    @State private var pourFor: ShelfEntry?
+    @State private var sceneError: String?
+
+    private var show3D: Bool { mode == "3d" && BarScene.isAvailable && sceneError == nil && !bar.shelf.entries.isEmpty }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -132,12 +137,19 @@ struct BarTab: View {
                         }
                         .accessibilityLabel("Arrange by")
                     }
-                    ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        if BarScene.isAvailable {
+                            Button { mode = mode == "3d" ? "list" : "3d"; sceneError = nil } label: {
+                                Image(systemName: mode == "3d" ? "list.bullet" : "cube")
+                            }
+                            .accessibilityLabel(mode == "3d" ? "Show as a list" : "Show the 3D bar")
+                        }
                         NavigationLink(value: BarRoute.add) { Image(systemName: "plus") }
                             .accessibilityLabel("Add a bottle")
                     }
                 }
                 .barDestinations()
+                .sheet(item: $pourFor) { e in PourSheet(bottle: e.front, expr: e.expr) }
         }
     }
 
@@ -145,6 +157,16 @@ struct BarTab: View {
         let entries = bar.shelf.entries.filter { Derive.matches($0, search) }
         if bar.shelf.entries.isEmpty {
             EmptyBarView()
+        } else if show3D {
+            BarSceneView(data: bar.data, mode: .bar(arrange: arrange.rawValue, query: search)) { event in
+                switch event {
+                case .select(let id): path.append(BarRoute.expression(id))
+                case .pour(let id): pourFor = bar.shelf.entries.first { $0.expr.id == id }
+                case .bay: break
+                case .failed(let message): sceneError = message
+                }
+            }
+            .ignoresSafeArea(edges: .bottom)
         } else {
             List {
                 if search.isEmpty { BarSummaryRow() }

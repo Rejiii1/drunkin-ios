@@ -54,6 +54,26 @@ extension LabelColors {
     }
 }
 
+extension LabelSpec {
+    static let allowedKeys: Set<String> = ["style", "bg", "ink", "accent", "band", "bandInk", "nameInk", "collar", "tag",
+                                           "glass", "series", "notes", "mark"]
+
+    func sanitizedLabel() -> LabelSpec? {
+        var out = LabelSpec()
+        for (k, v) in self where LabelSpec.allowedKeys.contains(k) {
+            switch v {
+            case .bool(let b): out[k] = .bool(b)
+            case .number(let n) where n.isFinite: out[k] = .number(n)
+            case .string(let s):
+                let clean = k == "style" ? Sanitize.id(s) : Sanitize.line(s, max: 60)
+                if !clean.isEmpty { out[k] = .string(clean) }
+            default: continue
+            }
+        }
+        return out.isEmpty ? nil : out
+    }
+}
+
 extension CompanyInfo {
     func sanitized() -> CompanyInfo {
         CompanyInfo(id: Sanitize.id(id), name: Sanitize.line(name, max: Limits.title), sort: sort.map { max(-9_999, min(9_999, $0)) })
@@ -63,7 +83,7 @@ extension CompanyInfo {
 extension BrandInfo {
     func sanitized() -> BrandInfo {
         BrandInfo(id: Sanitize.id(id), company: Sanitize.id(company), name: Sanitize.line(name, max: Limits.title),
-                  colors: colors?.sanitized(), cap: Sanitize.hex(cap), wax: wax)
+                  colors: colors?.sanitized(), cap: Sanitize.hex(cap), wax: wax, label: label?.sanitizedLabel())
     }
 }
 
@@ -109,6 +129,7 @@ extension ExpressionInfo {
         e.myFinish = myFinish.map { Sanitize.paragraph($0, max: 1_000) }
         e.myTake = myTake.map { Sanitize.paragraph($0, max: 2_000) }
         e.buyAgain = buyAgain.flatMap { v in Flavor.buyAgain.contains { $0.key == v } ? v : nil }
+        e.label = label?.sanitizedLabel()
         return e
     }
 }

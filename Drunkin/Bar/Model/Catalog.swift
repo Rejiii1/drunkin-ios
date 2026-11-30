@@ -16,6 +16,34 @@ struct LabelColors: Codable, Hashable {
     var glass: String?
 }
 
+/// One value in a label design: the web app's label objects mix strings
+/// (style, colors, series), a `glass` flag and the odd number.
+enum LabelValue: Codable, Hashable {
+    case string(String), bool(Bool), number(Double)
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let b = try? c.decode(Bool.self) { self = .bool(b) }
+        else if let n = try? c.decode(Double.self) { self = .number(n) }
+        else { self = .string(try c.decode(String.self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .string(let s): try c.encode(s)
+        case .bool(let b): try c.encode(b)
+        case .number(let n): try c.encode(n)
+        }
+    }
+
+    var string: String? { if case .string(let s) = self { return s } else { return nil } }
+}
+
+/// A label design as the web app's painters read it: `style` picks the
+/// painter, plus colors, `series`, `mark`, `notes`, `tag`, `glass`.
+typealias LabelSpec = [String: LabelValue]
+
 struct CompanyInfo: Codable, Identifiable, Hashable {
     var id: String
     var name: String
@@ -29,6 +57,7 @@ struct BrandInfo: Codable, Identifiable, Hashable {
     var colors: LabelColors?
     var cap: String?
     var wax: Bool?
+    var label: LabelSpec?
 }
 
 struct ExpressionInfo: Codable, Identifiable, Hashable {
@@ -63,6 +92,7 @@ struct ExpressionInfo: Codable, Identifiable, Hashable {
     var myFinish: String?
     var myTake: String?
     var buyAgain: String?
+    var label: LabelSpec?
 
     var kind: SpiritKind { SpiritKind(rawValue: type) ?? .other }
     var tagSet: Set<String> { Set(tags ?? []) }

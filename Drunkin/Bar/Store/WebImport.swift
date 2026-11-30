@@ -6,24 +6,32 @@ import Foundation
 /// it (matched by the web app's numeric ids) instead of duplicating.
 /// Photos aren't in the JSON export and are skipped.
 struct WebExport: Decodable {
-    /// Label colors. The web app also keeps non-color values here (a `glass`
-    /// flag, style names), so each field is read only if it's a string.
+    /// A label object, read key by key: values that aren't a string, flag or
+    /// number are dropped instead of failing the row.
     struct Label: Decodable {
-        var bg: String?, ink: String?, accent: String?, band: String?, collar: String?
-        var nameInk: String?, bandInk: String?, glass: String?, series: String?
+        var spec: LabelSpec = [:]
 
-        private enum K: String, CodingKey { case bg, ink, accent, band, collar, nameInk, bandInk, glass, series }
+        private struct Key: CodingKey {
+            var stringValue: String
+            var intValue: Int? { nil }
+            init?(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { nil }
+        }
 
         init(from decoder: Decoder) throws {
-            let c = try decoder.container(keyedBy: K.self)
-            func str(_ k: K) -> String? { (try? c.decodeIfPresent(String.self, forKey: k)) ?? nil }
-            bg = str(.bg); ink = str(.ink); accent = str(.accent); band = str(.band); collar = str(.collar)
-            nameInk = str(.nameInk); bandInk = str(.bandInk); glass = str(.glass); series = str(.series)
+            let c = try decoder.container(keyedBy: Key.self)
+            for k in c.allKeys.prefix(40) {
+                if let v = try? c.decode(LabelValue.self, forKey: k) { spec[k.stringValue] = v }
+            }
         }
 
         var colors: LabelColors {
-            LabelColors(bg: bg, ink: ink, accent: accent, band: band, collar: collar, nameInk: nameInk, bandInk: bandInk, glass: glass)
+            func s(_ k: String) -> String? { spec[k]?.string }
+            return LabelColors(bg: s("bg"), ink: s("ink"), accent: s("accent"), band: s("band"), collar: s("collar"),
+                               nameInk: s("nameInk"), bandInk: s("bandInk"), glass: nil)
         }
+
+        var series: String? { spec["series"]?.string }
     }
 
     struct Company: Decodable { var id: String; var name: String; var sort: Int? }
@@ -167,7 +175,7 @@ extension BarStore {
         let bundledBrands = Dictionary(bundled.brands.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for b in (x.brands?.items ?? []).prefix(BarLimits.catalog) {
             let v = BrandInfo(id: b.id, company: b.companyId ?? "other", name: b.name, colors: b.label?.colors, cap: b.cap,
-                              wax: b.wax == true ? true : nil).sanitized()
+                              wax: b.wax == true ? true : nil, label: b.label?.spec).sanitized()
             guard !v.id.isEmpty, bundledBrands[v.id]?.sanitized() != v else { continue }
             saveCatalogQuietly(v, kind: "brand"); sum.catalog += 1
         }
@@ -181,7 +189,7 @@ extension BarStore {
                 flavorSource: e.flavorSource, batch: e.batch.nonEmpty, needsCheck: e.needsCheck, cap: e.cap,
                 colors: e.label?.colors, series: e.label?.series, sort: e.sort, myNose: e.myNose.nonEmpty,
                 myPalate: e.myPalate.nonEmpty, myFinish: e.myFinish.nonEmpty, myTake: e.myTake.nonEmpty,
-                buyAgain: e.buyAgain.nonEmpty
+                buyAgain: e.buyAgain.nonEmpty, label: e.label?.spec
             ).sanitized()
             if v.tags?.isEmpty == true { v.tags = nil }
             if v.needsCheck?.isEmpty == true { v.needsCheck = nil }

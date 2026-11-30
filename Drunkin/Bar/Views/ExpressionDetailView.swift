@@ -10,6 +10,7 @@ struct ExpressionDetailView: View {
     @State private var editingBottle: BottleValue?
     @State private var exiting = false
     @State private var confirmDelete = false
+    @State private var scene3DFailed = false
 
     var body: some View {
         if let expr = bar.data.expressionByID[exprID] {
@@ -29,8 +30,18 @@ struct ExpressionDetailView: View {
         let current = live.first { $0.id == selected } ?? entry?.front ?? live.first
         let pours = bar.data.pours.filter { bar.data.expressionID(of: $0) == exprID }
         return List {
+            if BarScene.isAvailable && !scene3DFailed {
+                Section {
+                    BarSceneView(data: bar.data, mode: .detail(exprID: exprID, bottleID: current?.id)) { event in
+                        if case .failed = event { scene3DFailed = true }
+                    }
+                    .frame(height: 320)
+                    .listRowInsets(EdgeInsets())
+                }
+                .listRowBackground(Color.clear)
+            }
             Section {
-                header(expr, brand, current)
+                header(expr, brand, current, show2D: !BarScene.isAvailable || scene3DFailed)
             }
             .listRowBackground(Color.clear)
 
@@ -153,11 +164,11 @@ struct ExpressionDetailView: View {
         }
     }
 
-    private func header(_ expr: ExpressionInfo, _ brand: BrandInfo?, _ b: BottleValue?) -> some View {
+    private func header(_ expr: ExpressionInfo, _ brand: BrandInfo?, _ b: BottleValue?, show2D: Bool) -> some View {
         var look = BottleLook(expr: expr, brand: brand, bottle: b)
         if b?.status == .open { look.fill = fill }
         return HStack(alignment: .bottom, spacing: 18) {
-            BottleArt(look: look, height: 200)
+            if show2D { BottleArt(look: look, height: 200) }
             VStack(alignment: .leading, spacing: 6) {
                 Eyebrow(brand?.name ?? "")
                 Text(expr.name).font(.display(.title2)).foregroundStyle(Theme.cream)

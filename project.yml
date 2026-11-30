@@ -26,6 +26,12 @@ targets:
           - "**/*.xcprivacy"
       - path: Drunkin/Resources/PrivacyInfo.xcprivacy
         buildPhase: resources
+      # The 3D bar, built from the private web repo by web-embed/build.sh in the
+      # TestFlight workflow. Absent in CI test builds; the app falls back to 2D.
+      - path: BarScene
+        type: folder
+        optional: true
+        buildPhase: resources
     entitlements:
       path: Drunkin/Drunkin.entitlements
       properties:
