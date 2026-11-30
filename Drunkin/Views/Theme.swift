@@ -1,17 +1,21 @@
 import SwiftUI
 
 enum Theme {
-    static let night = Color(hex: 0x071E36)
-    static let card = Color(hex: 0x0D2C4D)
-    static let card2 = Color(hex: 0x123A63)
-    static let line = Color(hex: 0x23507E)
-    static let cream = Color(hex: 0xF6EBD5)
-    static let muted = Color(hex: 0xA9BCD0)
-    static let gold = Color(hex: 0xF5C518)
-    static let amber = Color(hex: 0xE39B2D)
-    static let moss = Color(hex: 0x7CC08A)
+    // The web app's speakeasy tokens (dark theme).
+    static let night = Color(hex: 0x0E0B09)
+    static let card = Color(hex: 0x1A1410)
+    static let card2 = Color(hex: 0x261E18)
+    static let line = Color(hex: 0x3A3129)
+    static let cream = Color(hex: 0xF4EDE4)
+    static let muted = Color(hex: 0xA89A8A)
+    static let gold = Color(hex: 0xE8A23A)
+    static let amber = Color(hex: 0xE8A23A)
+    static let brass = Color(hex: 0xD4A95C)
+    static let accent = Color(hex: 0xE0177A)
+    static let moss = Color(hex: 0x78C48C)
     static let water = Color(hex: 0x7FC8F8)
     static let alert = Color(hex: 0xF28B82)
+    static let onAmber = Color(hex: 0x1A1109)
 }
 
 extension Color {

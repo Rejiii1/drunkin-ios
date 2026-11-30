@@ -1,0 +1,299 @@
+import SwiftUI
+
+/// Log a pour: how you had it, a rating (1 to 10 in halves), notes.
+struct PourSheet: View {
+    let bottle: BottleValue
+    let expr: ExpressionInfo
+    var existing: PourValue?
+    @Environment(BarStore.self) private var bar
+    @Environment(\.dismiss) private var dismiss
+    @State private var pour = PourValue()
+    @State private var rated = false
+    @State private var rating = 7.0
+    @State private var forSomeoneElse = false
+    @State private var personName = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text(bar.data.fullName(expr)).font(.headline)
+                    DatePicker("When", selection: $pour.pouredAt, in: ...Date())
+                    Picker("How", selection: $pour.style) {
+                        ForEach(Flavor.styles, id: \.key) { Text($0.label).tag($0.key) }
+                    }
+                    if pour.style == "cocktail" {
+                        TextField("Which cocktail?", text: $pour.cocktail)
+                    }
+                }
+                Section("Rating") {
+                    Toggle("Rate it", isOn: $rated)
+                    if rated {
+                        HStack {
+                            Slider(value: $rating, in: 1...10, step: 0.5)
+                            Text(rating.formatted()).monospacedDigit().foregroundStyle(Theme.amber).frame(width: 36)
+                        }
+                    }
+                }
+                Section("Notes") {
+                    TextField("What you tasted", text: $pour.notes, axis: .vertical).lineLimit(2...6)
+                    TextField("Where (if not at home)", text: $pour.place)
+                }
+                Section {
+                    Toggle("Poured for someone else", isOn: $forSomeoneElse)
+                    if forSomeoneElse {
+                        TextField("Their name", text: $personName)
+                    }
+                } footer: {
+                    Text("Pours for someone else stay in the log but don't count toward your ratings.")
+                }
+            }
+            .screen()
+            .navigationTitle(existing == nil ? "Log a pour" : "Edit pour")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Save") { save() } }
+            }
+            .onAppear {
+                if let existing {
+                    pour = existing
+                    rated = existing.rating != nil
+                    rating = existing.rating ?? 7
+                    if let pid = existing.personID, let p = bar.data.people.first(where: { $0.id == pid }) {
+                        forSomeoneElse = true
+                        personName = p.name
+                    }
+                } else {
+                    pour.bottleID = bottle.id
+                    pour.expressionID = expr.id
+                }
+            }
+        }
+    }
+
+    private func save() {
+        var p = pour
+        p.rating = rated ? rating : nil
+        if p.style != "cocktail" { p.cocktail = "" }
+        if forSomeoneElse && !personName.trimmingCharacters(in: .whitespaces).isEmpty {
+            let name = personName.trimmingCharacters(in: .whitespaces)
+            p.personID = bar.data.people.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.id
+                ?? bar.save(PersonValue(name: name))
+        } else {
+            p.personID = nil
+        }
+        bar.save(p)
+        if bottle.status == .sealed {
+            bar.updateBottle(bottle.id) { $0.status = .open; $0.openedAt = $0.openedAt ?? p.pouredAt }
+        }
+        dismiss()
+    }
+}
+
+struct PourRow: View {
+    var pour: PourValue
+    var showName = true
+    @Environment(BarStore.self) private var bar
+
+    var body: some View {
+        let expr = bar.data.expression(bar.data.expressionID(of: pour))
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 2) {
+                if showName { Text(bar.data.fullName(expr)).font(.headline).foregroundStyle(Theme.cream) }
+                Text(subtitle).font(.caption).foregroundStyle(Theme.muted)
+                if !pour.notes.isEmpty { Text(pour.notes).font(.footnote).foregroundStyle(Theme.cream.opacity(0.85)) }
+            }
+            Spacer()
+            if let r = pour.rating { Text("★ \(r.formatted())").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.amber) }
+        }
+    }
+
+    private var subtitle: String {
+        var parts = [pour.pouredAt.formatted(date: .abbreviated, time: .shortened)]
+        parts.append(pour.style == "cocktail" && !pour.cocktail.isEmpty ? pour.cocktail : (Flavor.styles.first { $0.key == pour.style }?.label ?? pour.style))
+        if let pid = pour.personID, let p = bar.data.people.first(where: { $0.id == pid }) { parts.append("for \(p.name)") }
+        if !pour.place.isEmpty { parts.append("at \(pour.place)") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Purchase details of one physical bottle.
+struct BottleEditor: View {
+    @State var bottle: BottleValue
+    @Environment(BarStore.self) private var bar
+    @Environment(\.dismiss) private var dismiss
+    @State private var priceText = ""
+    @State private var hasPurchase = false
+    @State private var purchased = Date()
+
+    static let sizes = [50, 200, 375, 500, 700, 750, 1000, 1140, 1750]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Bottle") {
+                    Picker("Size", selection: $bottle.sizeML) {
+                        ForEach(Self.sizes, id: \.self) { Text(Flavor.sizeLabel($0)).tag($0) }
+                    }
+                    Picker("Status", selection: $bottle.status) {
+                        ForEach(BottleState.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                }
+                Section("Purchase") {
+                    Toggle("I know when I bought it", isOn: $hasPurchase)
+                    if hasPurchase { DatePicker("Bought", selection: $purchased, in: ...Date(), displayedComponents: .date) }
+                    TextField("Price paid", text: $priceText).keyboardType(.decimalPad)
+                    TextField("Store", text: $bottle.store)
+                }
+                Section("Pick and barrel") {
+                    TextField("Store pick (e.g. a club or shop)", text: $bottle.pick)
+                    TextField("Barrel or batch number", text: $bottle.barrel)
+                }
+                Section("Notes") {
+                    TextField("Notes", text: $bottle.notes, axis: .vertical).lineLimit(2...6)
+                }
+            }
+            .screen()
+            .navigationTitle("Edit bottle")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        var b = bottle
+                        b.price = ExpressionEditor.number(priceText)
+                        b.purchasedAt = hasPurchase ? purchased : nil
+                        if b.status == .open && b.openedAt == nil { b.openedAt = Date() }
+                        if b.status == .empty && b.killedAt == nil { b.killedAt = Date() }
+                        if !Self.sizes.contains(b.sizeML) { b.sizeML = 750 }
+                        bar.save(b)
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear {
+                priceText = bottle.price.map { $0.formatted() } ?? ""
+                hasPurchase = bottle.purchasedAt != nil
+                purchased = bottle.purchasedAt ?? Date()
+                if !Self.sizes.contains(bottle.sizeML) { bottle.sizeML = 750 }
+            }
+        }
+    }
+}
+
+/// Edit a whiskey's facts, flavor and your own notes. Saving stores your
+/// version, which wins over the bundled catalog on every device.
+struct ExpressionEditor: View {
+    @State var expr: ExpressionInfo
+    var onSave: ((ExpressionInfo) -> Void)?
+    @Environment(BarStore.self) private var bar
+    @Environment(\.dismiss) private var dismiss
+    @State private var proofText = ""
+    @State private var ageText = ""
+    @State private var msrpText = ""
+    @State private var flavor: [Double] = []
+    @State private var brandName = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Whiskey") {
+                    TextField("Brand", text: $brandName).textInputAutocapitalization(.words)
+                    TextField("Name", text: $expr.name).textInputAutocapitalization(.words)
+                    Picker("Style", selection: $expr.type) {
+                        ForEach(SpiritKind.allCases) { Text($0.label).tag($0.rawValue) }
+                    }
+                    TextField("Proof", text: $proofText).keyboardType(.decimalPad)
+                    TextField("Age in years (blank for NAS)", text: $ageText).keyboardType(.decimalPad)
+                    TextField("MSRP", text: $msrpText).keyboardType(.decimalPad)
+                }
+                Section("Details") {
+                    TextField("Mash bill", text: bind(\.mashBill))
+                    TextField("Distillery", text: bind(\.distillery))
+                    TextField("Finish (e.g. port cask)", text: bind(\.finish))
+                    TextField("Batch", text: bind(\.batch))
+                }
+                Section("Tags") {
+                    ForEach(Flavor.tags, id: \.key) { t in
+                        Toggle(t.label, isOn: Binding(
+                            get: { expr.tags?.contains(t.key) ?? false },
+                            set: { on in
+                                var s = expr.tags ?? []
+                                s.removeAll { $0 == t.key }
+                                if on { s.append(t.key) }
+                                expr.tags = s.isEmpty ? nil : s
+                            }
+                        ))
+                    }
+                }
+                Section("Flavor (0 to 5)") {
+                    ForEach(Flavor.axes.indices, id: \.self) { i in
+                        Stepper(value: Binding(get: { flavor[safe: i] ?? 2 }, set: { if i < flavor.count { flavor[i] = $0 } }), in: 0...5, step: 1) {
+                            HStack {
+                                Text(Flavor.axes[i].label)
+                                Spacer()
+                                Text((flavor[safe: i] ?? 2).formatted()).foregroundStyle(Theme.amber).monospacedDigit()
+                            }
+                        }
+                    }
+                }
+                Section("Your notes") {
+                    TextField("Nose", text: bind(\.myNose), axis: .vertical)
+                    TextField("Palate", text: bind(\.myPalate), axis: .vertical)
+                    TextField("Finish", text: bind(\.myFinish), axis: .vertical)
+                    TextField("Your take", text: bind(\.myTake), axis: .vertical)
+                    Picker("Buy again?", selection: Binding(get: { expr.buyAgain ?? "" }, set: { expr.buyAgain = $0.isEmpty ? nil : $0 })) {
+                        Text("Not sure yet").tag("")
+                        ForEach(Flavor.buyAgain, id: \.key) { Text($0.label).tag($0.key) }
+                    }
+                }
+            }
+            .screen()
+            .navigationTitle(expr.name.isEmpty ? "New whiskey" : expr.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }
+                        .disabled(expr.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .onAppear {
+                proofText = expr.proof.map { Flavor.proofLabel($0) } ?? ""
+                ageText = expr.age.map { $0.formatted() } ?? ""
+                msrpText = expr.msrp.map { $0.formatted() } ?? ""
+                flavor = expr.flavorValues
+                brandName = bar.data.brandByID[expr.brand]?.name ?? ""
+            }
+        }
+    }
+
+    private func bind(_ kp: WritableKeyPath<ExpressionInfo, String?>) -> Binding<String> {
+        Binding(get: { expr[keyPath: kp] ?? "" }, set: { expr[keyPath: kp] = $0.isEmpty ? nil : $0 })
+    }
+
+    private func save() {
+        var e = expr
+        e.proof = Self.number(proofText)
+        e.age = Self.number(ageText)
+        e.msrp = Self.number(msrpText)
+        if flavor != expr.flavorValues { e.flavor = flavor; e.flavorSource = "you" }
+        let currentBrand = bar.data.brandByID[e.brand]?.name ?? ""
+        if brandName.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(currentBrand) != .orderedSame || e.brand.isEmpty {
+            e.brand = bar.brandID(named: brandName)
+        }
+        if e.id.isEmpty { e.id = bar.newExpressionID(brand: brandName, name: e.name) }
+        bar.save(e)
+        onSave?(e.sanitized())
+        dismiss()
+    }
+
+    static func number(_ s: String) -> Double? {
+        let t = s.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "$", with: "")
+        guard !t.isEmpty else { return nil }
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        return f.number(from: t)?.doubleValue ?? Double(t.replacingOccurrences(of: ",", with: "."))
+    }
+}

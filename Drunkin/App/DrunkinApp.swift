@@ -21,28 +21,33 @@ struct DrunkinApp: App {
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @State private var path = NavigationPath()
-    @State private var tab: AppTab = .tastings
+    @State private var tab: AppTab = .bar
     @State private var importError: String?
+    @State private var bar = BarStore.shared
 
-    enum AppTab: Hashable { case tastings, shelf }
+    enum AppTab: Hashable { case bar, pick, log, hunt, more }
 
     var body: some View {
         Group {
             if model.ageConfirmed {
                 TabView(selection: $tab) {
-                    NavigationStack(path: $path) {
-                        HomeView(path: $path)
-                            .navigationDestination(for: Route.self) { route in
-                                route.destination
-                            }
-                    }
-                    .tabItem { Label("Tastings", systemImage: "wineglass") }
-                    .tag(AppTab.tastings)
-
-                    ShelfTab()
-                        .tabItem { Label("Home bar", systemImage: "books.vertical") }
-                        .tag(AppTab.shelf)
+                    BarTab()
+                        .tabItem { Label("Bar", systemImage: "books.vertical") }
+                        .tag(AppTab.bar)
+                    PickTab(path: $path)
+                        .tabItem { Label("Pick", systemImage: "dice") }
+                        .tag(AppTab.pick)
+                    LogTab()
+                        .tabItem { Label("Log", systemImage: "wineglass") }
+                        .tag(AppTab.log)
+                    HuntTab()
+                        .tabItem { Label("Hunt", systemImage: "scope") }
+                        .tag(AppTab.hunt)
+                    MoreTab()
+                        .tabItem { Label("More", systemImage: "ellipsis") }
+                        .tag(AppTab.more)
                 }
+                .environment(bar)
             } else {
                 AgeGateView()
             }
@@ -51,16 +56,18 @@ struct RootView: View {
         .onChange(of: model.openRequest) { _, id in
             guard let id else { return }
             model.openRequest = nil
-            tab = .tastings
+            tab = .pick
             path = NavigationPath()
+            path.append(Route.tastingsHome)
             path.append(Route.tasting(id))
         }
         .onOpenURL { url in
             guard model.ageConfirmed else { return }
             do {
                 let id = try model.importFile(url)
-                tab = .tastings
+                tab = .pick
                 path = NavigationPath()
+                path.append(Route.tastingsHome)
                 path.append(Route.tasting(id))
             } catch {
                 importError = (error as? LocalizedError)?.errorDescription ?? ImportError.unreadable.errorDescription
@@ -84,9 +91,11 @@ enum Route: Hashable {
     case menuEditor(UUID)
     case join
     case settings
+    case tastingsHome
 
-    @ViewBuilder var destination: some View {
+    @ViewBuilder func destination(path: Binding<NavigationPath>) -> some View {
         switch self {
+        case .tastingsHome: HomeView(path: path)
         case .tasting(let id): TastingView(tastingID: id)
         case .flight(let t, let f, let focus): FlightView(tastingID: t, flightID: f, focusPour: focus)
         case .results(let t, let f): FlightResultsView(tastingID: t, flightID: f)
@@ -111,7 +120,7 @@ struct ToastView: View {
                 model.toast = nil
                 if let t = toast.tastingID, let p = toast.pourID, let tasting = model.tastings[t],
                    let f = tasting.flight(containing: p) {
-                    tab = .tastings
+                    tab = .pick
                     path.append(Route.flight(t, f.id, focus: p))
                 }
             } label: {

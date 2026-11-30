@@ -1,0 +1,469 @@
+import CoreData
+import Foundation
+import Observation
+
+/// All bar reads and writes. Views read `data` and `shelf` (value copies,
+/// rebuilt whenever the store changes, including changes synced from iCloud)
+/// and call the write methods.
+@MainActor
+@Observable
+final class BarStore {
+    let persistence: BarPersistence
+    var context: NSManagedObjectContext { persistence.context }
+    @ObservationIgnored private var observer: NSObjectProtocol?
+
+    private(set) var data = BarData()
+    private(set) var shelf = ShelfResult()
+
+    init(persistence: BarPersistence) {
+        self.persistence = persistence
+        reload()
+        observer = NotificationCenter.default.addObserver(
+            forName: .NSManagedObjectContextObjectsDidChange, object: persistence.context, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reload() }
+        }
+    }
+
+    static let shared = BarStore(persistence: .shared)
+
+    var syncsWithICloud: Bool { persistence.mode == .iCloud }
+
+    // MARK: Snapshot
+
+    func reload() {
+        var d = BarData()
+        let edits = fetch(BarCatalogEdit.self)
+        let catalog = Catalog.bundled
+        d.companies = BarStore.merge(catalog.companies, edits, kind: "company")
+        d.brands = BarStore.merge(catalog.brands, edits, kind: "brand")
+        d.expressions = BarStore.merge(catalog.expressions, edits, kind: "expression")
+        d.collections = BarStore.merge(catalog.collections, edits, kind: "collection")
+        d.bottles = fetch(BarBottle.self).map(BarStore.value)
+        d.pours = fetch(BarPour.self).map(BarStore.value).sorted { $0.pouredAt > $1.pouredAt }
+        d.people = fetch(BarPerson.self).map(BarStore.value)
+        d.wishes = fetch(BarWish.self).map(BarStore.value)
+        d.flights = fetch(BarFlight.self).compactMap(BarStore.value).sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
+        d.blends = fetch(BarBlendPart.self).map(BarStore.value)
+        d.blantonsLetters = Derive.blantonsMask(setting("blantonsLetters") ?? "")
+        d.reindex()
+        data = d
+        shelf = Derive.shelf(d)
+    }
+
+    private static func merge<T: Codable & Identifiable>(_ bundled: [T], _ edits: [BarCatalogEdit], kind: String) -> [T] where T.ID == String {
+        var byID: [String: T] = [:]
+        var order: [String] = []
+        for x in bundled where byID[x.id] == nil { byID[x.id] = x; order.append(x.id) }
+        let mine = edits.filter { $0.kind == kind }.sorted { ($0.updatedAt ?? .distantPast) < ($1.updatedAt ?? .distantPast) }
+        for e in mine {
+            guard let key = e.key, !key.isEmpty else { continue }
+            if e.removed { byID[key] = nil; continue }
+            guard let json = e.json, let x = try? BarJSON.decoder.decode(T.self, from: Data(json.utf8)), x.id == key else { continue }
+            if byID[key] == nil { order.append(key) }
+            byID[key] = x
+        }
+        return order.compactMap { byID[$0] }
+    }
+
+    private func fetch<T: NSManagedObject>(_ type: T.Type) -> [T] {
+        let name = String(describing: type)
+        return (try? context.fetch(NSFetchRequest<T>(entityName: name))) ?? []
+    }
+
+    private func object<T: NSManagedObject>(_ type: T.Type, uuid: String) -> T? {
+        guard let u = UUID(uuidString: uuid) else { return nil }
+        let r = NSFetchRequest<T>(entityName: String(describing: type))
+        r.predicate = NSPredicate(format: "uuid == %@", u as CVarArg)
+        r.fetchLimit = 1
+        return try? context.fetch(r).first
+    }
+
+    private func insert<T: NSManagedObject>(_ type: T.Type) -> T {
+        NSEntityDescription.insertNewObject(forEntityName: String(describing: type), into: context) as! T
+    }
+
+    // MARK: Catalog
+
+    func saveCatalog<T: Codable & Identifiable>(_ item: T, kind: String) where T.ID == String {
+        guard let json = try? BarJSON.encoder.encode(item) else { return }
+        let r = NSFetchRequest<BarCatalogEdit>(entityName: "BarCatalogEdit")
+        r.predicate = NSPredicate(format: "kind == %@ AND key == %@", kind, item.id)
+        let existing = (try? context.fetch(r)) ?? []
+        let e = existing.first ?? insert(BarCatalogEdit.self)
+        for extra in existing.dropFirst() { context.delete(extra) }
+        e.kind = kind
+        e.key = item.id
+        e.json = String(decoding: json, as: UTF8.self)
+        e.removed = false
+        e.updatedAt = Date()
+        commit()
+    }
+
+    func save(_ e: ExpressionInfo) { saveCatalog(e.sanitized(), kind: "expression") }
+    func save(_ b: BrandInfo) { saveCatalog(b, kind: "brand") }
+    func save(_ c: CompanyInfo) { saveCatalog(c, kind: "company") }
+    func save(_ c: CollectionInfo) { saveCatalog(c, kind: "collection") }
+
+    /// A new expression id from its name that doesn't collide with the catalog.
+    func newExpressionID(brand: String, name: String) -> String {
+        let base = BarStore.slug("\(brand) \(name)")
+        var id = base.isEmpty ? "bottle" : base
+        var n = 2
+        while data.expressionByID[id] != nil { id = "\(base)-\(n)"; n += 1 }
+        return id
+    }
+
+    static func slug(_ s: String) -> String {
+        let lowered = s.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+        var out = ""
+        var dash = false
+        for ch in lowered {
+            if ch.isLetter || ch.isNumber, ch.isASCII { out.append(ch); dash = false } else if !dash && !out.isEmpty { out.append("-"); dash = true }
+        }
+        while out.hasSuffix("-") { out.removeLast() }
+        return String(out.prefix(60))
+    }
+
+    // MARK: Bottles
+
+    @discardableResult
+    func save(_ b: BottleValue) -> String {
+        var v = b.sanitized()
+        v.updatedAt = Date()
+        if v.createdAt == nil { v.createdAt = Date() }
+        let o = object(BarBottle.self, uuid: v.id) ?? insert(BarBottle.self)
+        BarStore.apply(v, to: o)
+        if v.isDefault { clearOtherDefaults(of: v) }
+        commit()
+        return v.id
+    }
+
+    func updateBottle(_ id: String, _ change: (inout BottleValue) -> Void) {
+        guard let o = object(BarBottle.self, uuid: id) else { return }
+        var v = BarStore.value(o)
+        change(&v)
+        v = v.sanitized()
+        v.updatedAt = Date()
+        BarStore.apply(v, to: o)
+        if v.isDefault { clearOtherDefaults(of: v) }
+        commit()
+    }
+
+    private func clearOtherDefaults(of v: BottleValue) {
+        for o in fetch(BarBottle.self) where o.isDefault && o.expressionID == v.expressionID && o.uuid?.uuidString != v.id {
+            o.isDefault = false
+        }
+    }
+
+    func deleteBottle(_ id: String) {
+        guard let o = object(BarBottle.self, uuid: id) else { return }
+        context.delete(o)
+        commit()
+    }
+
+    func setPhoto(_ jpeg: Data?, bottle id: String) {
+        guard let o = object(BarBottle.self, uuid: id) else { return }
+        o.photo = jpeg
+        o.updatedAt = Date()
+        commit()
+    }
+
+    func photo(bottle id: String) -> Data? { object(BarBottle.self, uuid: id)?.photo }
+
+    // MARK: Pours
+
+    @discardableResult
+    func save(_ p: PourValue) -> String {
+        let v = p.sanitized()
+        let o = object(BarPour.self, uuid: v.id) ?? insert(BarPour.self)
+        BarStore.apply(v, to: o)
+        commit()
+        return v.id
+    }
+
+    func deletePour(_ id: String) {
+        guard let o = object(BarPour.self, uuid: id) else { return }
+        context.delete(o)
+        commit()
+    }
+
+    // MARK: People
+
+    @discardableResult
+    func save(_ p: PersonValue) -> String {
+        let o = object(BarPerson.self, uuid: p.id) ?? insert(BarPerson.self)
+        o.uuid = UUID(uuidString: p.id) ?? UUID()
+        o.legacyID = Int64(p.legacyID ?? 0)
+        o.name = Sanitize.line(p.name, max: Limits.name)
+        o.hidden = p.hidden
+        commit()
+        return o.uuid?.uuidString ?? p.id
+    }
+
+    // MARK: Wishlist
+
+    func save(_ w: WishValue) {
+        let v = w.sanitized()
+        let o = object(BarWish.self, uuid: v.id) ?? insert(BarWish.self)
+        BarStore.apply(v, to: o)
+        commit()
+    }
+
+    func deleteWish(_ id: String) {
+        guard let o = object(BarWish.self, uuid: id) else { return }
+        context.delete(o)
+        commit()
+    }
+
+    /// "Found it!": the wish becomes a sealed bottle on the shelf. A wish with
+    /// no catalog expression gets a new one from its name and brand.
+    @discardableResult
+    func found(_ wishID: String, price: Double?, store: String) -> String? {
+        guard let w = data.wishes.first(where: { $0.id == wishID }) else { return nil }
+        var exprID = w.expressionID ?? ""
+        if data.expressionByID[exprID] == nil {
+            let brandID = brandID(named: w.brandName)
+            exprID = newExpressionID(brand: w.brandName, name: w.name)
+            save(ExpressionInfo(id: exprID, brand: brandID, name: w.name.isEmpty ? "New bottle" : w.name))
+        }
+        var b = BottleValue(expressionID: exprID)
+        b.purchasedAt = Date()
+        b.price = price
+        b.store = store
+        let id = save(b)
+        updateWish(wishID) { $0.foundAt = Date() }
+        return id
+    }
+
+    func updateWish(_ id: String, _ change: (inout WishValue) -> Void) {
+        guard let o = object(BarWish.self, uuid: id) else { return }
+        var v = BarStore.value(o)
+        change(&v)
+        BarStore.apply(v.sanitized(), to: o)
+        commit()
+    }
+
+    /// The brand with this name, or a new one under "Other".
+    func brandID(named name: String) -> String {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        if let b = data.brands.first(where: { $0.name.caseInsensitiveCompare(n) == .orderedSame }) { return b.id }
+        let id = BarStore.slug(n.isEmpty ? "other" : n)
+        if data.brandByID[id] == nil {
+            if data.companyByID["other"] == nil { save(CompanyInfo(id: "other", name: "Other", sort: 999)) }
+            save(BrandInfo(id: id.isEmpty ? "other" : id, company: "other", name: n.isEmpty ? "Other" : n))
+        }
+        return id.isEmpty ? "other" : id
+    }
+
+    // MARK: Flights
+
+    @discardableResult
+    func save(_ f: FlightValue) -> String {
+        var v = f.sanitized()
+        if v.createdAt == nil { v.createdAt = Date() }
+        let o = object(BarFlight.self, uuid: v.id) ?? insert(BarFlight.self)
+        o.uuid = UUID(uuidString: v.id) ?? UUID()
+        v.id = o.uuid!.uuidString
+        o.legacyID = Int64(v.legacyID ?? 0)
+        o.json = (try? BarJSON.encoder.encode(v)).map { String(decoding: $0, as: UTF8.self) }
+        o.createdAt = v.createdAt
+        commit()
+        return v.id
+    }
+
+    func deleteFlight(_ id: String) {
+        guard let o = object(BarFlight.self, uuid: id) else { return }
+        context.delete(o)
+        commit()
+    }
+
+    // MARK: Infinity bottles
+
+    func addToBlend(bottle: String, from expressionID: String, ml: Double) {
+        let o = insert(BarBlendPart.self)
+        o.uuid = UUID()
+        o.bottleID = bottle
+        o.expressionID = expressionID
+        o.ml = max(0, min(5_000, ml))
+        o.at = Date()
+        commit()
+    }
+
+    // MARK: Settings
+
+    func setting(_ key: String) -> String? {
+        let r = NSFetchRequest<BarSetting>(entityName: "BarSetting")
+        r.predicate = NSPredicate(format: "key == %@", key)
+        return (try? context.fetch(r))?.max { ($0.updatedAt ?? .distantPast) < ($1.updatedAt ?? .distantPast) }?.json
+    }
+
+    func setSetting(_ key: String, _ value: String) {
+        let r = NSFetchRequest<BarSetting>(entityName: "BarSetting")
+        r.predicate = NSPredicate(format: "key == %@", key)
+        let existing = (try? context.fetch(r)) ?? []
+        let o = existing.first ?? insert(BarSetting.self)
+        for extra in existing.dropFirst() { context.delete(extra) }
+        o.key = key
+        o.json = String(value.prefix(20_000))
+        o.updatedAt = Date()
+        commit()
+    }
+
+    func setBlantonsLetters(_ v: String) { setSetting("blantonsLetters", Derive.blantonsMask(v)) }
+
+    // MARK: Everything
+
+    func deleteEverything() {
+        for name in BarModel.model.entitiesByName.keys {
+            let r = NSFetchRequest<NSManagedObject>(entityName: name)
+            for o in (try? context.fetch(r)) ?? [] { context.delete(o) }
+        }
+        commit()
+    }
+
+    func commit() {
+        guard context.hasChanges else { return }
+        do { try context.save() } catch { context.rollback() }
+        reload()
+    }
+
+    // MARK: Mapping
+
+    static func value(_ o: BarBottle) -> BottleValue {
+        BottleValue(
+            id: (o.uuid ?? UUID()).uuidString, legacyID: o.legacyID > 0 ? Int(o.legacyID) : nil,
+            expressionID: o.expressionID ?? "", status: BottleState(rawValue: o.status ?? "") ?? .sealed,
+            fill: o.fill, sizeML: Int(o.sizeML), purchasedAt: o.purchasedAt, price: o.price > 0 ? o.price : nil,
+            store: o.store ?? "", openedAt: o.openedAt, killedAt: o.killedAt, pick: o.pick ?? "", barrel: o.barrel ?? "",
+            notes: o.notes ?? "", isDefault: o.isDefault, exit: o.exitKind ?? "", exitNote: o.exitNote ?? "",
+            exitPrice: o.exitPrice > 0 ? o.exitPrice : nil, createdAt: o.createdAt, updatedAt: o.updatedAt,
+            hasPhoto: o.photo != nil
+        )
+    }
+
+    static func apply(_ v: BottleValue, to o: BarBottle) {
+        if o.uuid == nil { o.uuid = UUID(uuidString: v.id) ?? UUID() }
+        o.legacyID = Int64(v.legacyID ?? 0)
+        o.expressionID = v.expressionID
+        o.status = v.status.rawValue
+        o.fill = v.fill
+        o.sizeML = Int64(v.sizeML)
+        o.purchasedAt = v.purchasedAt
+        o.price = v.price ?? 0
+        o.store = v.store
+        o.openedAt = v.openedAt
+        o.killedAt = v.killedAt
+        o.pick = v.pick
+        o.barrel = v.barrel
+        o.notes = v.notes
+        o.isDefault = v.isDefault
+        o.exitKind = v.exit
+        o.exitNote = v.exitNote
+        o.exitPrice = v.exitPrice ?? 0
+        o.createdAt = v.createdAt
+        o.updatedAt = v.updatedAt
+    }
+
+    static func value(_ o: BarPour) -> PourValue {
+        PourValue(
+            id: (o.uuid ?? UUID()).uuidString, legacyID: o.legacyID > 0 ? Int(o.legacyID) : nil,
+            bottleID: o.bottleID.nonEmpty, expressionID: o.expressionID.nonEmpty, pouredAt: o.pouredAt ?? .distantPast,
+            oz: o.oz, style: o.style ?? "neat", rating: o.rating > 0 ? o.rating : nil, notes: o.notes ?? "",
+            tags: BarJSON.strings(o.tags), flightID: o.flightID.nonEmpty, cocktail: o.cocktail ?? "", away: o.away,
+            place: o.place ?? "", personID: o.personID.nonEmpty, mixID: o.mixID.nonEmpty
+        )
+    }
+
+    static func apply(_ v: PourValue, to o: BarPour) {
+        if o.uuid == nil { o.uuid = UUID(uuidString: v.id) ?? UUID() }
+        o.legacyID = Int64(v.legacyID ?? 0)
+        o.bottleID = v.bottleID ?? ""
+        o.expressionID = v.expressionID ?? ""
+        o.pouredAt = v.pouredAt
+        o.oz = v.oz
+        o.style = v.style
+        o.rating = v.rating ?? 0
+        o.notes = v.notes
+        o.tags = BarJSON.string(v.tags)
+        o.flightID = v.flightID ?? ""
+        o.cocktail = v.cocktail
+        o.away = v.away
+        o.place = v.place
+        o.personID = v.personID ?? ""
+        o.mixID = v.mixID ?? ""
+    }
+
+    static func value(_ o: BarPerson) -> PersonValue {
+        PersonValue(id: (o.uuid ?? UUID()).uuidString, legacyID: o.legacyID > 0 ? Int(o.legacyID) : nil,
+                    name: o.name ?? "", hidden: o.hidden)
+    }
+
+    static func value(_ o: BarWish) -> WishValue {
+        WishValue(
+            id: (o.uuid ?? UUID()).uuidString, legacyID: o.legacyID > 0 ? Int(o.legacyID) : nil,
+            expressionID: o.expressionID.nonEmpty, name: o.name ?? "", brandName: o.brandName ?? "",
+            priority: WishPriority(rawValue: o.priority ?? "") ?? .want,
+            targetPrice: o.targetPrice > 0 ? o.targetPrice : nil, seenPrice: o.seenPrice > 0 ? o.seenPrice : nil,
+            notes: o.notes ?? "",
+            sightings: (o.sightings.flatMap { try? BarJSON.decoder.decode([Sighting].self, from: Data($0.utf8)) }) ?? [],
+            foundAt: o.foundAt, createdAt: o.createdAt
+        )
+    }
+
+    static func apply(_ v: WishValue, to o: BarWish) {
+        if o.uuid == nil { o.uuid = UUID(uuidString: v.id) ?? UUID() }
+        o.legacyID = Int64(v.legacyID ?? 0)
+        o.expressionID = v.expressionID ?? ""
+        o.name = v.name
+        o.brandName = v.brandName
+        o.priority = v.priority.rawValue
+        o.targetPrice = v.targetPrice ?? 0
+        o.seenPrice = v.seenPrice ?? 0
+        o.notes = v.notes
+        o.sightings = (try? BarJSON.encoder.encode(v.sightings)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+        o.foundAt = v.foundAt
+        o.createdAt = v.createdAt ?? o.createdAt ?? Date()
+    }
+
+    static func value(_ o: BarFlight) -> FlightValue? {
+        guard let json = o.json, var f = try? BarJSON.decoder.decode(FlightValue.self, from: Data(json.utf8)) else { return nil }
+        f.id = (o.uuid ?? UUID()).uuidString
+        return f
+    }
+
+    static func value(_ o: BarBlendPart) -> BlendValue {
+        BlendValue(bottleID: o.bottleID ?? "", expressionID: o.expressionID ?? "", ml: o.ml, at: o.at)
+    }
+}
+
+enum BarJSON {
+    static let encoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .iso8601
+        e.outputFormatting = [.sortedKeys]
+        return e
+    }()
+
+    static let decoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .iso8601
+        return d
+    }()
+
+    static func strings(_ s: String?) -> [String] {
+        guard let s, let a = try? decoder.decode([String].self, from: Data(s.utf8)) else { return [] }
+        return a
+    }
+
+    static func string(_ a: [String]) -> String {
+        (try? encoder.encode(a)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+    }
+}
+
+extension Optional where Wrapped == String {
+    var nonEmpty: String? {
+        guard let s = self, !s.isEmpty else { return nil }
+        return s
+    }
+}
