@@ -211,10 +211,102 @@ final class BarStore {
         return v.id
     }
 
+    /// Logs a pour the way the web app does: it comes out of the bottle (a
+    /// sealed bottle is opened), unless it was had somewhere else.
+    @discardableResult
+    func logPour(_ p: PourValue) -> String {
+        var v = p.sanitized()
+        if let bid = v.bottleID, !v.away, let o = object(BarBottle.self, uuid: bid) {
+            var b = BarStore.value(o)
+            if b.status != .empty {
+                b.fill = max(0, BarStore.levelOf(b) - PourMath.ozToFill(v.oz, ml: b.sizeML))
+                if b.status == .sealed { b.status = .open }
+                b.openedAt = b.openedAt ?? v.pouredAt
+                b.updatedAt = Date()
+                BarStore.apply(b.sanitized(), to: o)
+            }
+            if v.expressionID == nil { v.expressionID = b.expressionID }
+        }
+        let o = insert(BarPour.self)
+        BarStore.apply(v, to: o)
+        commit()
+        return (o.uuid ?? UUID()).uuidString
+    }
+
+    /// Edits a pour; a changed size moves the bottle's level by the difference.
+    func updatePour(_ p: PourValue) {
+        guard let o = object(BarPour.self, uuid: p.id) else { return }
+        let prev = BarStore.value(o)
+        let v = p.sanitized()
+        if !prev.away, v.oz != prev.oz, let bid = prev.bottleID, let bo = object(BarBottle.self, uuid: bid),
+           bo.status == BottleState.open.rawValue {
+            bo.fill = Sanitize.unit(bo.fill - PourMath.ozToFill(v.oz - prev.oz, ml: Int(bo.sizeML)))
+            bo.updatedAt = Date()
+        }
+        BarStore.apply(v, to: o)
+        if let mix = v.mixID == nil ? v.id : nil {
+            for c in fetch(BarPour.self) where c.mixID == mix {
+                c.pouredAt = v.pouredAt
+                c.personID = v.personID ?? ""
+            }
+        }
+        commit()
+    }
+
+    /// Deleting a pour puts the whiskey back if its bottle is still open; a
+    /// cocktail's base pour takes the rest of the drink with it.
     func deletePour(_ id: String) {
         guard let o = object(BarPour.self, uuid: id) else { return }
-        context.delete(o)
+        var rows = [o]
+        rows += fetch(BarPour.self).filter { $0.mixID == id }
+        for r in rows {
+            if !r.away, let bid = r.bottleID, !bid.isEmpty, let bo = object(BarBottle.self, uuid: bid),
+               bo.status == BottleState.open.rawValue {
+                bo.fill = Sanitize.unit(bo.fill + PourMath.ozToFill(r.oz, ml: Int(bo.sizeML)))
+                bo.updatedAt = Date()
+            }
+            context.delete(r)
+        }
         commit()
+    }
+
+    /// Tops a bottle up from another (a 375 kept full from a big bottle, or an
+    /// infinity bottle fed from anything). The volume moves: the source goes
+    /// down by exactly what the target gains. `current` is what the target
+    /// really holds now, if its recorded level has drifted. Returns ml moved.
+    @discardableResult
+    func refill(_ targetID: String, from sourceID: String, to fill: Double = 1, current: Double? = nil) -> Double {
+        guard targetID != sourceID,
+              let to = object(BarBottle.self, uuid: targetID), let so = object(BarBottle.self, uuid: sourceID) else { return 0 }
+        var t = BarStore.value(to), s = BarStore.value(so)
+        guard t.status != .empty, s.status != .empty else { return 0 }
+        if let current { t.status = .open; t.fill = Sanitize.unit(current) }
+        let r = PourMath.refill(target: t, source: s, to: fill)
+        guard r.ml > 0 else { return 0 }
+        for (o, var v, f) in [(to, t, r.targetFill), (so, s, r.sourceFill)] {
+            v.status = .open
+            v.fill = f
+            v.openedAt = v.openedAt ?? Date()
+            v.updatedAt = Date()
+            BarStore.apply(v.sanitized(), to: o)
+        }
+        if s.expressionID != t.expressionID {
+            let b = insert(BarBlendPart.self)
+            b.uuid = UUID()
+            b.bottleID = t.id
+            b.expressionID = s.expressionID
+            b.ml = r.ml
+            b.at = Date()
+        }
+        commit()
+        return r.ml
+    }
+
+    nonisolated static func levelOf(_ b: BottleValue) -> Double { b.status == .sealed ? 1 : b.fill }
+
+    var defaultPourOz: Double {
+        get { setting("defaultPour").flatMap(Double.init).map { min(4, max(0.25, $0)) } ?? 1.5 }
+        set { setSetting("defaultPour", String(min(4, max(0.25, newValue)))) }
     }
 
     // MARK: People

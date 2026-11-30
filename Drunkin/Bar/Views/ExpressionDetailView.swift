@@ -12,6 +12,8 @@ struct ExpressionDetailView: View {
     @State private var confirmDelete = false
     @State private var scene3DFailed = false
     @State private var spin3D = true
+    @State private var refilling: BottleValue?
+    @State private var blending: BottleValue?
 
     var body: some View {
         if let expr = bar.data.expressionByID[exprID] {
@@ -146,6 +148,8 @@ struct ExpressionDetailView: View {
             if let b = current { PourSheet(bottle: b, expr: expr) }
         }
         .sheet(isPresented: $editingExpr) { ExpressionEditor(expr: expr) }
+        .sheet(item: $refilling) { b in RefillSheet(target: b) }
+        .sheet(item: $blending) { b in RefillSheet(target: b, blend: true) }
         .sheet(item: $editingBottle) { b in BottleEditor(bottle: b) }
         .confirmationDialog("Moved on", isPresented: $exiting, titleVisibility: .visible) {
             ForEach(Flavor.exits, id: \.key) { x in
@@ -223,6 +227,15 @@ struct ExpressionDetailView: View {
             }
         case .empty:
             EmptyView()
+        }
+        if b.status != .empty {
+            if bar.data.bottles.contains(where: { $0.id != b.id && $0.expressionID == b.expressionID && $0.status != .empty }) {
+                Button { refilling = b } label: { Label("Refill from another bottle", systemImage: "arrow.triangle.2.circlepath") }
+            }
+            if bar.data.expressionByID[b.expressionID]?.tags?.contains("infinity") == true {
+                Button { blending = b } label: { Label("Pour into it", systemImage: "drop") }
+            }
+            Text("About \(PourMath.ozLabel(PourMath.ozLeft(b))) left").font(.caption).foregroundStyle(Theme.muted)
         }
         Button { exiting = true } label: { Label("Gifted, traded or sold", systemImage: "gift") }
         Text(bottleSubtitle(b)).font(.caption).foregroundStyle(Theme.muted)

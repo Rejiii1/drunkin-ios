@@ -100,8 +100,20 @@ final class BarSceneSchemeHandler: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
 }
 
+struct BarChip: Hashable, Identifiable {
+    var key: String
+    var label: String
+    var id: String { key }
+}
+
 enum BarSceneEvent: Equatable {
-    case select(String), pour(String), bay(String), failed(String)
+    case select(String), pour(String), bay(String), failed(String), chips([BarChip])
+}
+
+/// A request to swing the shelf to a bay; `token` makes a repeat tap a new jump.
+struct BarFocus: Equatable {
+    var key: String
+    var token: Int
 }
 
 struct BarSceneView: UIViewRepresentable {
@@ -114,6 +126,7 @@ struct BarSceneView: UIViewRepresentable {
     var mode: Mode
     var insetTop: CGFloat = 0
     var insetBottom: CGFloat = 0
+    var focus: BarFocus?
     var onEvent: (BarSceneEvent) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -123,6 +136,14 @@ struct BarSceneView: UIViewRepresentable {
         config.setURLSchemeHandler(BarSceneSchemeHandler(), forURLScheme: BarScene.scheme)
         config.userContentController.add(WeakHandler(context.coordinator), name: "drunkin")
         config.allowsInlineMediaPlayback = true
+        // WKWebView holds page rendering to about 60 fps unless told otherwise;
+        // Safari runs the web app at the display's full rate. Private switch,
+        // checked before use so a future iOS without it just stays at 60.
+        let sel = NSSelectorFromString("_setPreferPageRenderingUpdatesNear60FPSEnabled:")
+        if config.preferences.responds(to: sel) {
+            typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+            unsafeBitCast(config.preferences.method(for: sel), to: Setter.self)(config.preferences, sel, false)
+        }
         let web = WKWebView(frame: .zero, configuration: config)
         web.isOpaque = false
         web.backgroundColor = UIColor(red: 0.055, green: 0.043, blue: 0.035, alpha: 1)
@@ -169,6 +190,12 @@ struct BarSceneView: UIViewRepresentable {
             case "pour": if let id = body["id"] as? String { parent.onEvent(.pour(id)) }
             case "bay": if let key = body["key"] as? String { parent.onEvent(.bay(key)) }
             case "error": parent.onEvent(.failed(body["message"] as? String ?? "3D failed"))
+            case "chips":
+                let list = (body["chips"] as? [[String: Any]] ?? []).compactMap { c -> BarChip? in
+                    guard let k = c["key"] as? String, let l = c["label"] as? String else { return nil }
+                    return BarChip(key: k, label: l)
+                }
+                parent.onEvent(.chips(list))
             default: break
             }
         }
@@ -176,12 +203,15 @@ struct BarSceneView: UIViewRepresentable {
         func push() {
             guard ready, let web else { return }
             var patch: [String: Any] = ["insetTop": Double(parent.insetTop), "insetBottom": Double(parent.insetBottom),
-                                        "quality": UserDefaults.standard.string(forKey: "bar.quality") ?? "auto"]
+                                        "quality": UserDefaults.standard.string(forKey: "bar.quality") ?? "auto",
+                                        "decor": UserDefaults.standard.string(forKey: "bar.decor") ?? "auto",
+                                        "showcases": UserDefaults.standard.object(forKey: "bar.showcases") as? Bool ?? true]
             switch parent.mode {
             case .bar(let arrange, let query):
                 patch["view"] = "bar"
                 patch["arrange"] = arrange
                 patch["query"] = query
+                if let f = parent.focus { patch["focus"] = ["key": f.key, "t": f.token] as [String: Any] }
             case .detail(let exprID, let bottleID):
                 patch["view"] = "detail"
                 patch["detail"] = ["exprId": exprID, "bottleId": bottleID ?? NSNull()] as [String: Any]

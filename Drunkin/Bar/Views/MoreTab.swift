@@ -3,7 +3,6 @@ import UniformTypeIdentifiers
 
 struct MoreTab: View {
     @Environment(BarStore.self) private var bar
-    @AppStorage("bar.quality") private var quality = "auto"
 
     var body: some View {
         NavigationStack {
@@ -28,21 +27,10 @@ struct MoreTab: View {
                         .foregroundStyle(Theme.muted)
                 }
                 .listRowBackground(Theme.card)
-                if BarScene.isAvailable {
-                    Section {
-                        Picker("3D quality", selection: $quality) {
-                            Text("Auto").tag("auto")
-                            Text("High").tag("high")
-                            Text("Medium").tag("medium")
-                            Text("Low").tag("low")
-                        }
-                    } header: {
-                        Text("3D bar")
-                    } footer: {
-                        Text("Same setting as the web app's 3D quality. High draws real glass and full decor; Medium and Low are smoother on older phones.")
-                    }
-                    .listRowBackground(Theme.card)
+                Section {
+                    NavigationLink { BarSettingsView() } label: { Label("Bar settings", systemImage: "slider.horizontal.3") }
                 }
+                .listRowBackground(Theme.card)
                 Section {
                     NavigationLink { SettingsView() } label: { Label("Settings", systemImage: "gearshape") }
                 }
@@ -351,5 +339,80 @@ struct BarExport: Transferable {
             try e.data.write(to: url, options: .atomic)
             return SentTransferredFile(url)
         }
+    }
+}
+
+
+/// The web app's Settings that work without a server: look and feel, the
+/// default pour and the people you pour for.
+struct BarSettingsView: View {
+    @Environment(BarStore.self) private var bar
+    @AppStorage("bar.quality") private var quality = "auto"
+    @AppStorage("bar.decor") private var decor = "auto"
+    @AppStorage("bar.showcases") private var showcases = true
+    @State private var newPerson = ""
+
+    var body: some View {
+        Form {
+            Section("Look & feel") {
+                if BarScene.isAvailable {
+                    Picker("3D quality", selection: $quality) {
+                        Text("Auto").tag("auto")
+                        Text("High").tag("high")
+                        Text("Medium").tag("medium")
+                        Text("Low").tag("low")
+                    }
+                    Picker("Bar decor", selection: $decor) {
+                        Text("Auto").tag("auto")
+                        Text("Full").tag("full")
+                        Text("Some").tag("some")
+                        Text("Off").tag("off")
+                    }
+                    Toggle("Collection showcases", isOn: $showcases)
+                }
+            }
+            .listRowBackground(Theme.card)
+            Section {
+                Picker("Default pour", selection: Binding(get: { bar.defaultPourOz }, set: { bar.defaultPourOz = $0 })) {
+                    ForEach([0.5, 0.75, 1, 1.5, 2, 2.5, 3], id: \.self) { Text(PourMath.ozLabel($0)).tag($0) }
+                }
+            } header: {
+                Text("Pouring")
+            } footer: {
+                Text("The size a new pour starts at. Every pour comes out of its bottle; deleting one puts it back.")
+            }
+            .listRowBackground(Theme.card)
+            Section {
+                ForEach(bar.data.people) { p in
+                    HStack {
+                        Text(p.name).foregroundStyle(p.hidden ? Theme.muted : Theme.cream)
+                        Spacer()
+                        Button(p.hidden ? "Show" : "Hide") {
+                            var q = p; q.hidden.toggle(); bar.save(q)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                HStack {
+                    TextField("Add someone", text: $newPerson)
+                    Button("Add") {
+                        let n = newPerson.trimmingCharacters(in: .whitespaces)
+                        if !n.isEmpty && !bar.data.people.contains(where: { $0.name.caseInsensitiveCompare(n) == .orderedSame }) {
+                            bar.save(PersonValue(name: n))
+                        }
+                        newPerson = ""
+                    }
+                    .disabled(newPerson.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            } header: {
+                Text("Pouring for")
+            } footer: {
+                Text("Pick someone on the pour sheet when it's their glass. It still comes out of the bottle, but stays out of your stats.")
+            }
+            .listRowBackground(Theme.card)
+        }
+        .screen()
+        .navigationTitle("Bar settings")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

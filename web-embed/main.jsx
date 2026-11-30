@@ -3,10 +3,10 @@
 // at build time, so its imports point at that repo's sources. The iOS app
 // hands over its data with window.drunkin.set({ data }) and hears back through
 // webkit.messageHandlers.drunkin.
-import { Component, Suspense, lazy, useMemo, useSyncExternalStore } from 'react';
+import { Component, Suspense, lazy, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../src/index.css';
-import { shelf, indexData, splitPours, arrange, showcases, matches, blantonsMask } from '../shared/derive.js';
+import { shelf, indexData, splitPours, arrange, showcases, stackShowcases, matches, blantonsMask } from '../shared/derive.js';
 import { primeLabels, labelSpecOf } from '../src/lib/labelArt.js';
 import { detectQuality } from '../src/lib/util.js';
 
@@ -46,6 +46,8 @@ let state = { data: null, view: 'bar', arrange: 'company', query: '', detail: nu
 const subs = new Set();
 function set(patch) {
   const next = { ...state, ...patch };
+  // The same jump sent again (with other changes) must not jump again.
+  if (patch.focus && state.focus && patch.focus.t === state.focus.t) next.focus = state.focus;
   if (patch.data) {
     next.data = keepUnchanged(state.data, patch.data);
     const brands = new Map(next.data.brands.map((b) => [b.id, b]));
@@ -93,11 +95,20 @@ function Bar({ s }) {
     const d = splitPours(data);
     return { ...shelf(d), ix: indexData(d) };
   }, [data]);
-  const cases = useMemo(() => showcases(data, derived.ix), [data, derived.ix]);
+  const showcasesOn = s.showcases !== false;
+  const cases = useMemo(() => (showcasesOn ? showcases(data, derived.ix) : []), [showcasesOn, data, derived.ix]);
   const sections = useMemo(() => arrange(derived.entries, s.arrange, data.companies, cases), [derived.entries, s.arrange, data.companies, cases]);
   const bunker = useMemo(() => derived.entries.filter((e) => e.backups.length), [derived.entries]);
   const q = s.query;
   const isMatch = useMemo(() => (e) => matches(e, q), [q]);
+  // The app draws the bay chips (like the web app's chip row); the 3D bar
+  // stacks a company's showcases into one bay, so one chip for it.
+  useEffect(() => {
+    const chips = stackShowcases(sections).map((x) => ({ key: x.key, label: x.label }));
+    if (bunker.length) chips.push({ key: 'bunker', label: 'Bunker' });
+    if (derived.deadSoldiers.length) chips.push({ key: 'dead', label: 'Dead' });
+    post({ type: 'chips', chips });
+  }, [sections, bunker.length, derived.deadSoldiers.length]);
   return (
     <BackBar
       sections={sections}
@@ -106,7 +117,7 @@ function Bar({ s }) {
       isMatch={isMatch}
       query={q}
       quality={qualityOf(s)}
-      decor={qualityOf(s) === 'high' ? 'full' : 'some'}
+      decor={s.decor && s.decor !== 'auto' ? s.decor : qualityOf(s) === 'high' ? 'full' : 'some'}
       stoppers={blantonsMask(data.settings?.blantonsLetters)}
       arrange={s.arrange}
       focus={s.focus}

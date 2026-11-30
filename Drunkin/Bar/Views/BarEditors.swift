@@ -22,6 +22,25 @@ struct PourSheet: View {
                     Picker("How", selection: $pour.style) {
                         ForEach(Flavor.styles, id: \.key) { Text($0.label).tag($0.key) }
                     }
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("How much")
+                            Spacer()
+                            Text(PourMath.ozLabel(pour.oz)).monospacedDigit().foregroundStyle(Theme.amber)
+                        }
+                        HStack(spacing: 8) {
+                            ForEach(PourMath.sizes, id: \.self) { oz in
+                                Button(PourMath.ozLabel(oz)) { pour.oz = oz }
+                                    .buttonStyle(.bordered)
+                                    .tint(pour.oz == oz ? Theme.amber : Theme.muted)
+                            }
+                        }
+                        Stepper("Exact", value: $pour.oz, in: 0.25...8, step: 0.25).labelsHidden()
+                        if existing == nil && !pour.away && bottle.status != .empty {
+                            let left = max(0, PourMath.ozLeft(bottle) - pour.oz)
+                            Text("Leaves about \(PourMath.ozLabel(left)) in the bottle.").font(.caption).foregroundStyle(Theme.muted)
+                        }
+                    }
                     if pour.style == "cocktail" {
                         TextField("Which cocktail?", text: $pour.cocktail)
                     }
@@ -37,7 +56,8 @@ struct PourSheet: View {
                 }
                 Section("Notes") {
                     TextField("What you tasted", text: $pour.notes, axis: .vertical).lineLimit(2...6)
-                    TextField("Where (if not at home)", text: $pour.place)
+                    Toggle("Had it somewhere else", isOn: $pour.away)
+                    if pour.away { TextField("Where", text: $pour.place) }
                 }
                 Section {
                     Toggle("Poured for someone else", isOn: $forSomeoneElse)
@@ -67,6 +87,7 @@ struct PourSheet: View {
                 } else {
                     pour.bottleID = bottle.id
                     pour.expressionID = expr.id
+                    pour.oz = bar.defaultPourOz
                 }
             }
         }
@@ -83,10 +104,8 @@ struct PourSheet: View {
         } else {
             p.personID = nil
         }
-        bar.save(p)
-        if bottle.status == .sealed {
-            bar.updateBottle(bottle.id) { $0.status = .open; $0.openedAt = $0.openedAt ?? p.pouredAt }
-        }
+        if !p.away { p.place = "" }
+        if existing == nil { bar.logPour(p) } else { bar.updatePour(p) }
         dismiss()
     }
 }
@@ -295,5 +314,97 @@ struct ExpressionEditor: View {
         let f = NumberFormatter()
         f.numberStyle = .decimal
         return f.number(from: t)?.doubleValue ?? Double(t.replacingOccurrences(of: ",", with: "."))
+    }
+}
+
+/// Top a bottle up from another of the same whiskey, or (`blend`) pour any
+/// bottle into an infinity bottle. The volume moves between the two.
+struct RefillSheet: View {
+    let target: BottleValue
+    var blend = false
+    @Environment(BarStore.self) private var bar
+    @Environment(\.dismiss) private var dismiss
+    @State private var fromID: String?
+    @State private var current: Double = 0
+    @State private var to: Double = 1
+    @State private var search = ""
+
+    private var sources: [BottleValue] {
+        let live = bar.data.bottles.filter { $0.id != target.id && $0.status != .empty }
+        if blend {
+            let q = search.lowercased()
+            return live.filter { $0.expressionID != target.expressionID }
+                .filter { q.isEmpty || bar.data.fullName(bar.data.expressionByID[$0.expressionID]).lowercased().contains(q) }
+                .sorted { bar.data.fullName(bar.data.expressionByID[$0.expressionID]) < bar.data.fullName(bar.data.expressionByID[$1.expressionID]) }
+        }
+        return live.filter { $0.expressionID == target.expressionID }
+            .sorted { BarStore.levelOf($0) * Double($0.sizeML) > BarStore.levelOf($1) * Double($1.sizeML) }
+    }
+
+    var body: some View {
+        let from = sources.first { $0.id == fromID } ?? (blend ? nil : sources.first)
+        var t = target
+        t.status = .open
+        t.fill = current
+        let r = from.map { PourMath.refill(target: t, source: $0, to: to) }
+        return NavigationStack {
+            Form {
+                Section(blend ? "Pour from" : "Refill from") {
+                    if blend { TextField("Search the shelf", text: $search) }
+                    if sources.isEmpty { Text(blend ? "Nothing else on the shelf." : "No other bottle of this to refill from.").foregroundStyle(Theme.muted) }
+                    ForEach(sources.prefix(40)) { b in
+                        Button { fromID = b.id } label: {
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text(bar.data.fullName(bar.data.expressionByID[b.expressionID])).foregroundStyle(Theme.cream)
+                                    Text("\(Flavor.sizeLabel(b.sizeML)) · \(b.status == .sealed ? "sealed" : "\(Int((b.fill * 100).rounded()))%")")
+                                        .font(.caption).foregroundStyle(Theme.muted)
+                                }
+                                Spacer()
+                                if b.id == from?.id { Image(systemName: "checkmark").foregroundStyle(Theme.amber) }
+                            }
+                        }
+                    }
+                }
+                Section {
+                    VStack(alignment: .leading) {
+                        Text("What's in it now: \(Int((current * 100).rounded()))%")
+                        Slider(value: $current, in: 0...1, step: 0.01)
+                    }
+                    VStack(alignment: .leading) {
+                        Text("Fill it to: \(Int((max(to, current) * 100).rounded()))%")
+                        Slider(value: $to, in: 0...1, step: 0.01)
+                    }
+                } header: {
+                    Text("This \(Flavor.sizeLabel(target.sizeML))")
+                } footer: {
+                    if let r, r.ml > 0 {
+                        Text("Moves \(PourMath.ozLabel(r.ml / PourMath.mlPerOz)) (\(Int(r.ml.rounded())) ml). This bottle ends at \(Int((r.targetFill * 100).rounded()))%, the other at \(Int((r.sourceFill * 100).rounded()))%.")
+                    } else {
+                        Text("Nothing to move.")
+                    }
+                }
+            }
+            .screen()
+            .navigationTitle(blend ? "Pour into it" : "Refill")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(blend ? "Pour" : "Refill") {
+                        if let from {
+                            let drift = abs(current - BarStore.levelOf(target)) > 0.005
+                            bar.refill(target.id, from: from.id, to: max(to, current), current: drift ? current : nil)
+                        }
+                        dismiss()
+                    }
+                    .disabled((r?.ml ?? 0) <= 0)
+                }
+            }
+            .onAppear {
+                current = BarStore.levelOf(target)
+                to = blend ? min(1, current + 44 / Double(max(target.sizeML, 1))) : 1
+            }
+        }
     }
 }

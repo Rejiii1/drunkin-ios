@@ -282,3 +282,34 @@ enum Derive {
         return String(blantons.enumerated().map { have.contains($0.element) && $0.offset != 6 ? $0.element : "." })
     }
 }
+
+/// Ounces and levels, as the web app's shared/flavor.js and server do them.
+enum PourMath {
+    static let mlPerOz = 29.5735
+
+    static func sizeOz(_ ml: Int) -> Double { Double(max(ml, 1)) / mlPerOz }
+
+    /// How much of a bottle of `ml` a pour of `oz` takes, as a fraction of full.
+    static func ozToFill(_ oz: Double, ml: Int) -> Double { oz / sizeOz(ml) }
+
+    /// Ounces left in a bottle.
+    static func ozLeft(_ b: BottleValue) -> Double { BarStore.levelOf(b) * sizeOz(b.sizeML) }
+
+    static func ozLabel(_ oz: Double) -> String {
+        let r = (oz * 4).rounded() / 4
+        return r.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(r)) oz" : "\(r.formatted(.number.precision(.fractionLength(0...2)))) oz"
+    }
+
+    struct Refill: Equatable { var ml: Double; var targetFill: Double; var sourceFill: Double }
+
+    /// Fill `target` up to `fill` from `source`; a source that runs dry stops it short.
+    static func refill(target t: BottleValue, source s: BottleValue, to fill: Double) -> Refill {
+        let lt = BarStore.levelOf(t), ls = BarStore.levelOf(s)
+        let want = max(lt, min(1, max(0, fill)))
+        let ml = min((want - lt) * Double(t.sizeML), ls * Double(s.sizeML))
+        guard ml > 0 else { return Refill(ml: 0, targetFill: lt, sourceFill: ls) }
+        return Refill(ml: ml, targetFill: min(1, lt + ml / Double(t.sizeML)), sourceFill: max(0, ls - ml / Double(s.sizeML)))
+    }
+
+    static let sizes: [Double] = [0.5, 1, 1.5, 2]
+}

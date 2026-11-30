@@ -116,6 +116,9 @@ struct BarTab: View {
     @AppStorage("bar.mode") private var mode = "3d"
     @State private var pourFor: ShelfEntry?
     @State private var sceneError: String?
+    @State private var chips: [BarChip] = []
+    @State private var here: String?
+    @State private var focus: BarFocus?
 
     private var show3D: Bool { mode == "3d" && BarScene.isAvailable && sceneError == nil && !bar.shelf.entries.isEmpty }
 
@@ -162,15 +165,18 @@ struct BarTab: View {
             // the scene frames the shelves between the insets.
             GeometryReader { geo in
                 BarSceneView(data: bar.data, mode: .bar(arrange: arrange.rawValue, query: search),
-                             insetTop: geo.safeAreaInsets.top, insetBottom: geo.safeAreaInsets.bottom) { event in
+                             insetTop: geo.safeAreaInsets.top + (chips.isEmpty ? 0 : 48), insetBottom: geo.safeAreaInsets.bottom,
+                             focus: focus) { event in
                     switch event {
                     case .select(let id): path.append(BarRoute.expression(id))
                     case .pour(let id): pourFor = bar.shelf.entries.first { $0.expr.id == id }
-                    case .bay: break
+                    case .bay(let key): here = key
+                    case .chips(let list): chips = list
                     case .failed(let message): sceneError = message
                     }
                 }
                 .ignoresSafeArea()
+                .overlay(alignment: .top) { chipRow.padding(.top, geo.safeAreaInsets.top) }
             }
         } else {
             List {
@@ -186,6 +192,45 @@ struct BarTab: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
+        }
+    }
+}
+
+extension BarTab {
+    /// The web app's bay chips: tap to swing the shelf there; the bay in the
+    /// middle of the view lights up as you swipe.
+    var chipRow: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(chips) { c in
+                        Button {
+                            focus = BarFocus(key: c.key, token: (focus?.token ?? 0) + 1)
+                            here = c.key
+                        } label: {
+                            HStack(spacing: 4) {
+                                if c.key == "dead" { Image(systemName: "flag.checkered").font(.caption) }
+                                Text(c.label)
+                            }
+                            .font(.subheadline.weight(here == c.key ? .semibold : .regular))
+                            .foregroundStyle(here == c.key ? Theme.amber : (c.key == "bunker" ? Theme.amber.opacity(0.8) : Theme.muted))
+                            .padding(.horizontal, 12)
+                            .frame(height: 36)
+                            .background(here == c.key ? Theme.amber.opacity(0.12) : .clear, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .id(c.key)
+                        .accessibilityAddTraits(here == c.key ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 12)
+            }
+            .frame(height: 44)
+            .background(LinearGradient(colors: [Theme.night.opacity(0.85), Theme.night.opacity(0)], startPoint: .top, endPoint: .bottom))
+            .onChange(of: here) { _, key in
+                guard let key else { return }
+                withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(key, anchor: .center) }
+            }
         }
     }
 }

@@ -329,4 +329,51 @@ final class BarTests: XCTestCase {
         }
         XCTAssertEqual(actual, expected)
     }
+
+    // MARK: Ounces
+
+    func testPourComesOutOfTheBottleAndDeletingPutsItBack() {
+        let s = store()
+        let e = Catalog.bundled.expressions[0].id
+        let b = s.save(BottleValue(expressionID: e))
+        let p = s.logPour(PourValue(bottleID: b, expressionID: e, oz: 1.5))
+        let after = s.data.bottleByID[b]
+        XCTAssertEqual(after?.status, .open)
+        XCTAssertEqual(after?.fill ?? 0, 1 - 1.5 / (750 / 29.5735), accuracy: 0.002)
+        var edited = s.data.pours.first { $0.id == p }!
+        edited.oz = 2
+        s.updatePour(edited)
+        XCTAssertEqual(s.data.bottleByID[b]?.fill ?? 0, 1 - 2 / (750 / 29.5735), accuracy: 0.002)
+        s.deletePour(p)
+        XCTAssertEqual(s.data.bottleByID[b]?.fill ?? 0, 1, accuracy: 0.002)
+        XCTAssertTrue(s.data.pours.isEmpty)
+    }
+
+    func testAwayPourLeavesTheBottleAlone() {
+        let s = store()
+        let e = Catalog.bundled.expressions[0].id
+        let b = s.save(BottleValue(expressionID: e, status: .open, fill: 0.5))
+        s.logPour(PourValue(bottleID: b, expressionID: e, oz: 2, away: true))
+        XCTAssertEqual(s.data.bottleByID[b]?.fill, 0.5)
+    }
+
+    func testRefillMovesVolumeBetweenBottles() {
+        let s = store()
+        let e = Catalog.bundled.expressions[0].id
+        let small = s.save(BottleValue(expressionID: e, status: .open, fill: 0.2, sizeML: 375))
+        let big = s.save(BottleValue(expressionID: e, sizeML: 1750))
+        let ml = s.refill(small, from: big)
+        XCTAssertEqual(ml, 300, accuracy: 0.5)
+        XCTAssertEqual(s.data.bottleByID[small]?.fill ?? 0, 1, accuracy: 0.002)
+        XCTAssertEqual(s.data.bottleByID[big]?.fill ?? 0, 1 - 300 / 1750, accuracy: 0.002)
+        XCTAssertEqual(s.data.bottleByID[big]?.status, .open)
+        XCTAssertTrue(s.data.blends.isEmpty, "same whiskey: not a blend")
+    }
+
+    func testRefillStopsWhenTheSourceRunsDry() {
+        let r = PourMath.refill(target: BottleValue(status: .open, fill: 0, sizeML: 750),
+                                source: BottleValue(status: .open, fill: 0.1, sizeML: 750), to: 1)
+        XCTAssertEqual(r.ml, 75, accuracy: 0.01)
+        XCTAssertEqual(r.sourceFill, 0, accuracy: 0.0001)
+    }
 }
