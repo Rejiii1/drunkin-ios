@@ -128,7 +128,7 @@ enum RoomBuilder {
             } else if m.transparent || m.opacity < 1 {
                 u.blending = .transparent(opacity: .init(floatLiteral: m.opacity))
             }
-            u.faceCulling = m.doubleSided ? .none : (m.backSide ? .front : .back)
+            if #available(iOS 18.0, *) { u.faceCulling = m.doubleSided ? .none : (m.backSide ? .front : .back) }
             return u
         }
         var p = PhysicallyBasedMaterial()
