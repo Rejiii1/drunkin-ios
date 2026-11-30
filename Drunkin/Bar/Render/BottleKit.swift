@@ -129,7 +129,9 @@ enum BottleKit {
         if let m = liquidCache[key] { return m }
         guard let inner = meshData(file), step < shape.fillHeights.count else { return nil }
         let h = shape.fillHeights[step]
-        guard let cut = MeshClip.below(inner, y: h), let r = resource(cut, name: key) else { return nil }
+        let top = inner.positions.reduce(-Float.infinity) { max($0, $1.y) }
+        let data = h >= top - 0.0005 ? inner : MeshClip.below(inner, y: h)
+        guard let data, let r = resource(data, name: key) else { return nil }
         liquidCache[key] = r
         return r
     }
@@ -138,14 +140,18 @@ enum BottleKit {
 
     private static var textureCache: [String: TextureResource] = [:]
 
-    static func texture(_ file: String?) -> TextureResource? {
+    /// Label art; `maxPixels` downsamples it (the shelf draws bottles small,
+    /// the bottle page uses it full size).
+    static func texture(_ file: String?, maxPixels: Int? = nil) -> TextureResource? {
         guard let file else { return nil }
-        if let t = textureCache[file] { return t }
+        let key = "\(file)@\(maxPixels ?? 0)"
+        if let t = textureCache[key] { return t }
         guard let url = root?.appendingPathComponent("art").appendingPathComponent(file),
               let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let img = CGImageSourceCreateImageAtIndex(src, 0, nil),
+              let img = maxPixels.map({ CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                                                                 kCGImageSourceThumbnailMaxPixelSize: $0] as CFDictionary) }) ?? CGImageSourceCreateImageAtIndex(src, 0, nil),
               let tex = try? TextureResource.generate(from: img, options: .init(semantic: .color)) else { return nil }
-        textureCache[file] = tex
+        textureCache[key] = tex
         return tex
     }
 
@@ -178,6 +184,14 @@ enum MeshClip {
             return (SIMD3(p.x, h, p.z), simd_normalize(m.normals[a] + (m.normals[b] - m.normals[a]) * t), m.uvs[a] + (m.uvs[b] - m.uvs[a]) * t)
         }
 
+        // Whole triangles below the plane reuse their vertices (one copy each).
+        var reuse = [Int: UInt32]()
+        func keep(_ v: Int) -> UInt32 {
+            if let k = reuse[v] { return k }
+            let k = add(m.positions[v], m.normals[v], m.uvs[v])
+            reuse[v] = k
+            return k
+        }
         var i = 0
         while i + 2 < m.indices.count {
             let tri = [Int(m.indices[i]), Int(m.indices[i + 1]), Int(m.indices[i + 2])]
@@ -185,7 +199,7 @@ enum MeshClip {
             let inside = tri.map { m.positions[$0].y <= h }
             let count = inside.filter { $0 }.count
             if count == 3 {
-                for v in tri { idx.append(add(m.positions[v], m.normals[v], m.uvs[v])) }
+                for v in tri { idx.append(keep(v)) }
             } else if count == 0 {
                 continue
             } else {

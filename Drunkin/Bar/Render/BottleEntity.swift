@@ -59,7 +59,7 @@ enum BottleEntity {
         var m = PhysicallyBasedMaterial()
         m.baseColor = .init(tint: c)
         m.emissiveColor = .init(color: c)
-        m.emissiveIntensity = 0.12
+        m.emissiveIntensity = 0.35
         m.roughness = 0.2
         m.clearcoat = 0.3
         if dim { m.blending = .transparent(opacity: 0.12) }
@@ -67,14 +67,14 @@ enum BottleEntity {
         return m
     }
 
-    /// Labels are cut out by their alpha and drawn in the opaque pass, so the
-    /// transparent glass can't sort over them and wash them out.
+    /// Labels keep their partly transparent print (paper bands, foil, fine
+    /// type); they're drawn after the glass (see `make`), as in the web app.
     static func paper(_ tex: TextureResource?, clear: Bool, tint: UIColor? = nil, dim: Bool, roughness: Float? = nil) -> PhysicallyBasedMaterial {
         var m = PhysicallyBasedMaterial()
         if let tex {
             m.baseColor = .init(tint: tint ?? .white, texture: .init(tex))
             m.blending = .transparent(opacity: .init(scale: dim ? 0.12 : 1, texture: .init(tex)))
-            if !dim { m.opacityThreshold = clear ? 0.25 : 0.5 }
+            m.opacityThreshold = 0.02
         } else {
             m.baseColor = .init(tint: tint ?? UIColor(white: 0.93, alpha: 1))
         }
@@ -120,29 +120,35 @@ enum BottleEntity {
     // MARK: Build
 
     /// A bottle entity, or nil when the bundle has no art for this whiskey.
-    static func make(exprID: String, bottle: BottleValue?, dim: Bool = false) -> Entity? {
+    static func make(exprID: String, bottle: BottleValue?, dim: Bool = false, detail: Bool = false) -> Entity? {
         guard let man = BottleKit.manifest, let art = man.expressions[exprID], let s = BottleKit.shape(art.shape) else { return nil }
         let empty = bottle?.status == .empty
         let fill = empty ? 0 : bottle?.status == .sealed || bottle == nil ? 1 : (bottle?.fill ?? 0)
         let root = Entity()
         root.name = "bottle:\(exprID)"
+        // Draw order inside a bottle, as BottleModel.jsx's renderOrder: the
+        // whiskey, then the glass, then the paper on top of the glass.
+        let group = ModelSortGroup(depthPass: nil)
+        let order: [String: Int32] = ["liquid": 1, "glass": 2, "label": 3, "band": 3, "tag": 3, "cap": 4, "cork": 4, "collar": 4, "figure": 4]
+        let px = detail ? nil : 512
         func part(_ name: String, _ mesh: MeshResource?, _ mat: Material) {
             guard let mesh else { return }
             let e = ModelEntity(mesh: mesh, materials: [mat])
             e.name = name
+            e.components.set(ModelSortGroupComponent(group: group, order: order[name] ?? 0))
             root.addChild(e)
         }
         if fill > 0.005 { part("liquid", BottleKit.liquid(s, fill: fill), liquid(art.liquid, shape: s, dim: dim)) }
         part("glass", BottleKit.mesh(s.meshes["glass"]), glass(s, empty: empty, dim: dim))
         part("label", BottleKit.mesh(s.meshes["label"]),
-             paper(BottleKit.texture(art.label), clear: art.labelClear, tint: s.shelfLabel.map { color($0) }, dim: dim))
+             paper(BottleKit.texture(art.label, maxPixels: px), clear: art.labelClear, tint: s.shelfLabel.map { color($0) }, dim: dim))
         if s.meshes["band"] != nil {
-            part("band", BottleKit.mesh(s.meshes["band"]), paper(BottleKit.texture(art.band), clear: art.bandClear, dim: dim, roughness: 0.8))
+            part("band", BottleKit.mesh(s.meshes["band"]), paper(BottleKit.texture(art.band, maxPixels: px), clear: art.bandClear, dim: dim, roughness: 0.8))
         }
         if let tk = art.tagKind, art.tag != nil {
-            part("tag", BottleKit.mesh(s.meshes[tk == "cask" ? "tagCask" : "tagCard"]), paper(BottleKit.texture(art.tag), clear: false, dim: dim, roughness: 0.85))
+            part("tag", BottleKit.mesh(s.meshes[tk == "cask" ? "tagCask" : "tagCard"]), paper(BottleKit.texture(art.tag, maxPixels: px), clear: false, dim: dim, roughness: 0.85))
         }
-        let capMat: Material = s.cap.glass ? stopperGlass(dim: dim) : cap(kind: s.cap.kind, color: art.capColor, art: BottleKit.texture(art.cap), dim: dim)
+        let capMat: Material = s.cap.glass ? stopperGlass(dim: dim) : cap(kind: s.cap.kind, color: art.capColor, art: BottleKit.texture(art.cap, maxPixels: px), dim: dim)
         part("cap", BottleKit.mesh(s.meshes["cap"]), capMat)
         if s.meshes["cork"] != nil {
             var cork = PhysicallyBasedMaterial()

@@ -12,6 +12,8 @@ struct NativeBackBarView: UIViewRepresentable {
     var insetTop: CGFloat
     var insetBottom: CGFloat
     var focus: BarFocus?
+    /// False while a bottle page (or anything else) covers the bar: it stops drawing.
+    var active = true
     var onEvent: (BarSceneEvent) -> Void
 
     static var isAvailable: Bool { BottleKit.isAvailable && RoomCompiler.isAvailable }
@@ -114,6 +116,11 @@ struct NativeBackBarView: UIViewRepresentable {
 
         func update(_ p: NativeBackBarView) {
             parent = p
+            if anchor.isEnabled != p.active {
+                anchor.isEnabled = p.active
+                link?.isPaused = !p.active
+                lastTime = 0
+            }
             let quality = UserDefaults.standard.string(forKey: "bar.decor") ?? "auto"
             let decor = quality == "auto" ? "some" : quality
             let showcases = UserDefaults.standard.object(forKey: "bar.showcases") as? Bool ?? true

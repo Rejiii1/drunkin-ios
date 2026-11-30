@@ -104,8 +104,25 @@ enum RoomBuilder {
             groups[key, default: []].append(contentsOf: idx[i...(i + 2)])
             i += 3
         }
+        // Each colour gets only its own vertices (not a copy of the whole mesh).
         return groups.compactMap { key, list in
-            resource(list, "\(name)-\(key.x)-\(key.y)-\(key.z)").map { ($0, SIMD3(Float(key.x) / 31, Float(key.y) / 31, Float(key.z) / 31)) }
+            var remap = [UInt32: UInt32]()
+            var gp: [SIMD3<Float>] = [], gn: [SIMD3<Float>] = [], gt: [SIMD2<Float>] = []
+            let local: [UInt32] = list.map { v in
+                if let k = remap[v] { return k }
+                let k = UInt32(gp.count)
+                remap[v] = k
+                gp.append(pos[Int(v)])
+                if let nor { gn.append(nor[Int(v)]) }
+                if let uv { gt.append(uv[Int(v)]) }
+                return k
+            }
+            var d = MeshDescriptor(name: "\(name)-\(key.x)-\(key.y)-\(key.z)")
+            d.positions = MeshBuffers.Positions(gp)
+            if !gn.isEmpty { d.normals = MeshBuffers.Normals(gn) }
+            if !gt.isEmpty { d.textureCoordinates = MeshBuffers.TextureCoordinates(gt) }
+            d.primitives = .triangles(local)
+            return (try? MeshResource.generate(from: [d])).map { ($0, SIMD3(Float(key.x) / 31, Float(key.y) / 31, Float(key.z) / 31)) }
         }
     }
 

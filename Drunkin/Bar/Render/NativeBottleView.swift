@@ -55,13 +55,13 @@ struct NativeBottleView: UIViewRepresentable {
 
             let key = DirectionalLight()
             key.light.intensity = 1100
-            key.light.color = UIColor(red: 1, green: 0.86, blue: 0.68, alpha: 1)
+            key.light.color = UIColor(red: 1, green: 0.97, blue: 0.92, alpha: 1)
             key.look(at: .zero, from: SIMD3(1.2, 2.4, 2.2), relativeTo: nil)
             anchor.addChild(key)
             let rim = PointLight()
             rim.light.intensity = 5000
             rim.light.attenuationRadius = 8
-            rim.light.color = UIColor(red: 1, green: 0.7, blue: 0.42, alpha: 1)
+            rim.light.color = UIColor(red: 1, green: 0.9, blue: 0.78, alpha: 1)
             rim.position = SIMD3(-1.2, 1.6, -1.2)
             anchor.addChild(rim)
             let fillLight = PointLight()
@@ -91,7 +91,7 @@ struct NativeBottleView: UIViewRepresentable {
             if let s = shown, s.0 == key.0, s.1 == key.1, s.2 == key.2 { return }
             shown = key
             bottleEntity?.removeFromParent()
-            guard let e = BottleEntity.make(exprID: exprID, bottle: bottle), let shape = BottleKit.shape(BottleKit.manifest?.expressions[exprID]?.shape) else { return }
+            guard let e = BottleEntity.make(exprID: exprID, bottle: bottle, detail: true), let shape = BottleKit.shape(BottleKit.manifest?.expressions[exprID]?.shape) else { return }
             e.position = SIMD3(0, -shape.height / 2, 0)
             turntable.addChild(e)
             bottleEntity = e

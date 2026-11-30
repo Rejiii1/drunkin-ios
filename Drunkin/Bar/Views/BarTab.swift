@@ -169,7 +169,7 @@ struct BarTab: View {
                     if NativeBackBarView.isAvailable && !nativeFailed {
                         NativeBackBarView(data: bar.data, arrange: arrange.rawValue,
                                           insetTop: geo.safeAreaInsets.top + (chips.isEmpty ? 0 : 48), insetBottom: geo.safeAreaInsets.bottom,
-                                          focus: focus) { event in
+                                          focus: focus, active: path.isEmpty && pourFor == nil) { event in
                             switch event {
                             case .select(let id): path.append(BarRoute.expression(id))
                             case .pour(let id): pourFor = bar.shelf.entries.first { $0.expr.id == id }
