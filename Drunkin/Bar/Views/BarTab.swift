@@ -176,7 +176,7 @@ struct BarTab: View {
                     }
                 }
                 .ignoresSafeArea()
-                .overlay(alignment: .top) { chipRow.padding(.top, geo.safeAreaInsets.top) }
+                .overlay(alignment: .top) { chipRow }
             }
         } else {
             List {
