@@ -68,6 +68,7 @@ targets:
           - remote-notification
         CloudKitContainerIdentifier: $(CLOUDKIT_CONTAINER)
         CloudKitEnvironment: $(CLOUDKIT_ENV)
+        NSCameraUsageDescription: Drunkin uses the camera to scan bottle barcodes.
         NSLocalNetworkUsageDescription: Drunkin connects directly to the phones at your tasting table so everyone's scores can sync without internet.
         NSBonjourServices:
           - _drunkin-tst._tcp

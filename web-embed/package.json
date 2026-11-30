@@ -1,0 +1,8 @@
+{
+  "name": "drunkin-ios-embed",
+  "private": true,
+  "description": "Extra packages the iOS build of the web app needs on top of the web app's own (installed by build.sh).",
+  "dependencies": {
+    "sql.js": "1.13.0"
+  }
+}

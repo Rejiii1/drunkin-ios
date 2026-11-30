@@ -24,12 +24,31 @@ struct RootView: View {
     @State private var tab: AppTab = .bar
     @State private var importError: String?
     @State private var bar = BarStore.shared
+    @State private var showTastings = false
+    @AppStorage("app.native") private var useNative = false
 
     enum AppTab: Hashable { case bar, pick, log, hunt, more }
 
+    private var showTastingsInSheet: Bool { WebApp.isAvailable && !useNative }
+
     var body: some View {
         Group {
-            if model.ageConfirmed {
+            if model.ageConfirmed && WebApp.isAvailable && !useNative {
+                // The full web app, offline. Shake for the nearby tasting night
+                // (it needs the phones at the table, which the web app can't reach).
+                WebAppView()
+                    .ignoresSafeArea()
+                    .onReceive(NotificationCenter.default.publisher(for: .deviceDidShake)) { _ in showTastings = true }
+                    .sheet(isPresented: $showTastings) {
+                        NavigationStack(path: $path) {
+                            HomeView(path: $path)
+                                .navigationDestination(for: Route.self) { $0.destination(path: $path) }
+                                .toolbar {
+                                    ToolbarItem(placement: .cancellationAction) { Button("Close") { showTastings = false } }
+                                }
+                        }
+                    }
+            } else if model.ageConfirmed {
                 TabView(selection: $tab) {
                     BarTab()
                         .tabItem { Label("Bar", systemImage: "books.vertical") }
@@ -57,8 +76,9 @@ struct RootView: View {
             guard let id else { return }
             model.openRequest = nil
             tab = .pick
+            showTastings = true
             path = NavigationPath()
-            path.append(Route.tastingsHome)
+            if !showTastingsInSheet { path.append(Route.tastingsHome) }
             path.append(Route.tasting(id))
         }
         .onOpenURL { url in
@@ -66,8 +86,9 @@ struct RootView: View {
             do {
                 let id = try model.importFile(url)
                 tab = .pick
+                showTastings = true
                 path = NavigationPath()
-                path.append(Route.tastingsHome)
+                if !showTastingsInSheet { path.append(Route.tastingsHome) }
                 path.append(Route.tasting(id))
             } catch {
                 importError = (error as? LocalizedError)?.errorDescription ?? ImportError.unreadable.errorDescription
@@ -150,5 +171,17 @@ struct ToastView: View {
                 if model.toast?.id == toast.id { withAnimation { model.toast = nil } }
             }
         }
+    }
+}
+
+
+extension Notification.Name {
+    static let deviceDidShake = Notification.Name("deviceDidShake")
+}
+
+extension UIWindow {
+    open override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
+        super.motionEnded(motion, with: event)
+        if motion == .motionShake { NotificationCenter.default.post(name: .deviceDidShake, object: nil) }
     }
 }
