@@ -39,7 +39,7 @@ enum BottleEntity {
         m.clearcoat = 1.0
         m.clearcoatRoughness = .init(floatLiteral: empty ? 0.6 : 0.04)
         m.specular = 0.9
-        var opacity: Float = dim ? 0.05 : empty ? 0.32 : 0.2
+        var opacity: Float = dim ? 0.05 : empty ? 0.32 : 0.12
         if let t = s.tint, !dim { opacity = max(opacity, Float(t.amount)) }
         m.blending = .transparent(opacity: .init(floatLiteral: opacity))
         m.faceCulling = .none
@@ -56,7 +56,7 @@ enum BottleEntity {
         var m = PhysicallyBasedMaterial()
         m.baseColor = .init(tint: c)
         m.emissiveColor = .init(color: c)
-        m.emissiveIntensity = 0.45
+        m.emissiveIntensity = 0.18
         m.roughness = 0.12
         m.clearcoat = 0.6
         if dim { m.blending = .transparent(opacity: 0.12) }

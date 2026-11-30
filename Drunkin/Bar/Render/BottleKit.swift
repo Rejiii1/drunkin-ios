@@ -90,8 +90,8 @@ enum BottleKit {
             return MeshData(
                 positions: (0..<n).map { SIMD3(p[$0 * 3], p[$0 * 3 + 1], p[$0 * 3 + 2]) },
                 normals: (0..<n).map { SIMD3(q[$0 * 3], q[$0 * 3 + 1], q[$0 * 3 + 2]) },
-                // three.js textures have v = 0 at the bottom; Metal at the top.
-                uvs: (0..<n).map { SIMD2(t[$0 * 2], 1 - t[$0 * 2 + 1]) },
+                // Same convention as three.js (v = 0 at the image's bottom edge).
+                uvs: (0..<n).map { SIMD2(t[$0 * 2], t[$0 * 2 + 1]) },
                 indices: idx
             )
         }
