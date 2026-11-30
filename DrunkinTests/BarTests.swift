@@ -73,7 +73,8 @@ final class BarTests: XCTestCase {
     func testBlantonsMask() {
         XCTAssertEqual(Derive.blantonsMask("ON"), "...N.O..")
         XCTAssertEqual(Derive.blantonsMask("B.A....S"), "B.A....S")
-        XCTAssertEqual(Derive.blantonsMask("blantons"), "BLANTO.S")
+        XCTAssertEqual(Derive.blantonsMask("blantos"), "BLANTO.S")
+        XCTAssertEqual(Derive.blantonsMask("blantons"), "BLANTONS")
     }
 
     // MARK: Picker
