@@ -260,28 +260,31 @@ enum MeshClip {
     }
 }
 
-/// Masks for material opacity. Each mask is RGBA with the same value in every
-/// channel: a one-channel grey image came out invisible on device (iOS stores
-/// it as an alpha-only texture, whose red is 0), and RealityKit's opacity
-/// lookup reads a single channel, so every channel carries the value.
+/// Masks for material opacity. RealityKit reads opacity from a texture's red
+/// channel (colour art used directly made dark and blue print see-through).
+/// A one-channel grey image came out invisible on device, so masks are plain
+/// opaque RGB with the value in every colour channel.
 enum TextureMask {
     private static func make(_ img: CGImage, _ value: (UInt8, UInt8, UInt8, UInt8) -> UInt8, skipOpaque: Bool) -> CGImage? {
         let w = img.width, h = img.height
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
-        guard let px = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        guard let px = ctx.data?.assumingMemoryBound(to: UInt8.self),
+              let out = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+              let q = out.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
         var opaque = true
         for i in 0..<(w * h) {
             let v = value(px[i * 4], px[i * 4 + 1], px[i * 4 + 2], px[i * 4 + 3])
             if v < 250 { opaque = false }
-            px[i * 4] = v
-            px[i * 4 + 1] = v
-            px[i * 4 + 2] = v
-            px[i * 4 + 3] = v
+            q[i * 4] = v
+            q[i * 4 + 1] = v
+            q[i * 4 + 2] = v
+            q[i * 4 + 3] = 255
         }
         if skipOpaque && opaque { return nil }
-        return ctx.makeImage()
+        return out.makeImage()
     }
 
     /// The image's alpha; nil when the image is fully opaque.
