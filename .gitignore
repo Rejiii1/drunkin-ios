@@ -28,7 +28,8 @@ Thumbs.db
 build.log
 
 # 3D bar bundle and the web app checkout it's built from (never committed: brand art)
-BarScene/
+BarScene/*
+!BarScene/.keep
 web-src/
 
 # Local-only config (real bundle ID prefix)
