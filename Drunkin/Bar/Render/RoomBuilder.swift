@@ -16,7 +16,11 @@ enum RoomBuilder {
         let root = Entity()
         root.name = "room"
         var meshCache: [String: [(MeshResource, SIMD3<Float>?)]] = [:]
-        for m in s.meshes {
+        // The web app orders the room's see-through layers (glows behind the
+        // cabinet, washes, glass) by renderOrder; without a fixed order RealityKit
+        // re-sorts overlapping planes each frame and they flicker as dark squares.
+        let group = ModelSortGroup(depthPass: nil)
+        for (n, m) in s.meshes.enumerated() {
             guard let g = s.geometries[m.geometry] else { continue }
             let parts: [(MeshResource, SIMD3<Float>?)]
             if let cached = meshCache[m.geometry] {
@@ -28,6 +32,9 @@ enum RoomBuilder {
             for (mesh, tint) in parts {
                 let e = ModelEntity(mesh: mesh, materials: [material(m.material, s, tint: tint)])
                 e.transform = Transform(matrix: matrix(m.matrix))
+                if m.material.transparent || m.material.additive {
+                    e.components.set(ModelSortGroupComponent(group: group, order: Int32(m.renderOrder * 1000 + n)))
+                }
                 root.addChild(e)
             }
         }

@@ -18,6 +18,7 @@ struct NativeBottleView: UIViewRepresentable {
         view.environment.background = .color(.clear)
         view.backgroundColor = .clear
         if UserDefaults.standard.bool(forKey: "bar.showFPS") { view.debugOptions.insert(.showStatistics) }
+        BarLighting.apply(to: view)
         context.coordinator.attach(view)
         context.coordinator.show(exprID: exprID, bottle: bottle)
         return view

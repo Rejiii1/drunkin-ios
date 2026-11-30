@@ -25,6 +25,7 @@ struct NativeBackBarView: UIViewRepresentable {
         view.environment.background = .color(UIColor(red: 0.043, green: 0.031, blue: 0.024, alpha: 1))
         view.renderOptions.insert(.disableMotionBlur)
         if UserDefaults.standard.bool(forKey: "bar.showFPS") { view.debugOptions.insert(.showStatistics) }
+        BarLighting.apply(to: view)
         context.coordinator.attach(view)
         context.coordinator.update(self)
         return view
