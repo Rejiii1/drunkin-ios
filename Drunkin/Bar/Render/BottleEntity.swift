@@ -133,7 +133,9 @@ enum BottleEntity {
         // Draw order inside a bottle, as BottleModel.jsx's renderOrder: the
         // whiskey, then the glass, then the paper on top of the glass.
         let group = ModelSortGroup(depthPass: nil)
-        let order: [String: Int32] = ["liquid": 1, "glass": 2, "label": 3, "band": 3, "tag": 3, "cap": 4, "cork": 4, "collar": 4, "figure": 4]
+        // A back label (label2.center, e.g. Elmer T. Lee's portrait) goes first,
+        // so it shows through the whiskey and glass in front of it.
+        let order: [String: Int32] = ["liquid": 1, "glass": 2, "label": 3, "band": s.labelCenterBack ? 0 : 3, "tag": 3, "cap": 4, "cork": 4, "collar": 4, "figure": 4]
         let px = detail ? nil : 512
         func part(_ name: String, _ mesh: MeshResource?, _ mat: Material) {
             guard let mesh else { return }
@@ -147,7 +149,7 @@ enum BottleEntity {
         part("label", BottleKit.mesh(s.meshes["label"]),
              paper(BottleKit.texture(art.label, maxPixels: px), mask: BottleKit.alpha(art.label, maxPixels: px), clear: art.labelClear, tint: s.shelfLabel.map { color($0) }, dim: dim))
         if s.meshes["band"] != nil {
-            part("band", BottleKit.mesh(s.meshes["band"]), paper(BottleKit.texture(art.band, maxPixels: px), mask: BottleKit.alpha(art.band, maxPixels: px), clear: art.bandClear, dim: dim, roughness: 0.8))
+            part("band", s.labelCenterBack ? BottleKit.insideOut(s.meshes["band"]) : BottleKit.mesh(s.meshes["band"]), paper(BottleKit.texture(art.band, maxPixels: px), mask: BottleKit.alpha(art.band, maxPixels: px), clear: art.bandClear, dim: dim, roughness: 0.8))
         }
         if let tk = art.tagKind, art.tag != nil {
             part("tag", BottleKit.mesh(s.meshes[tk == "cask" ? "tagCask" : "tagCard"]), paper(BottleKit.texture(art.tag, maxPixels: px), mask: BottleKit.alpha(art.tag, maxPixels: px), clear: false, dim: dim, roughness: 0.85))

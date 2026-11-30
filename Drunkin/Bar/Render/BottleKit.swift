@@ -119,6 +119,24 @@ enum BottleKit {
         return r
     }
 
+    /// A back label turned to face into the bottle, so it is lit and seen from
+    /// the front through the whiskey (three.js lights a DoubleSide back face
+    /// this way; RealityKit would light its outside and leave it dark).
+    static func insideOut(_ file: String?) -> MeshResource? {
+        guard let file else { return nil }
+        let key = file + "|in"
+        if let m = meshCache[key] { return m }
+        guard var data = meshData(file) else { return nil }
+        data.normals = data.normals.map { -$0 }
+        var idx = data.indices
+        var i = 0
+        while i + 2 < idx.count { idx.swapAt(i + 1, i + 2); i += 3 }
+        data.indices = idx
+        guard let r = resource(data, name: key) else { return nil }
+        meshCache[key] = r
+        return r
+    }
+
     // MARK: Liquid
 
     private static var liquidCache: [String: MeshResource] = [:]
