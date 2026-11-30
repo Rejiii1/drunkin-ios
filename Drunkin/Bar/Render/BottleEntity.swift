@@ -29,18 +29,21 @@ enum BottleEntity {
 
     // MARK: Materials (parts.js)
 
+    /// Clear glass: no diffuse colour of its own (a white base reads as frosted
+    /// once it's blended over the whiskey), only a faint tint and its
+    /// reflections, as the web app's glass looks.
     static func glass(_ s: BottleKit.ShapeInfo, empty: Bool, dim: Bool) -> PhysicallyBasedMaterial {
         var m = PhysicallyBasedMaterial()
-        var tint = UIColor.white
-        if let t = s.tint { tint = mix(.white, color(t.color), CGFloat(t.amount)) }
-        m.baseColor = .init(tint: empty ? color("#8d857c") : tint)
-        m.roughness = .init(floatLiteral: empty ? 0.55 : 0.05)
+        var tint = UIColor(white: 0.04, alpha: 1)
+        if let t = s.tint { tint = mix(UIColor(white: 0.04, alpha: 1), color(t.color), CGFloat(t.amount)) }
+        m.baseColor = .init(tint: empty ? color("#2a2622") : tint)
+        m.roughness = .init(floatLiteral: empty ? 0.5 : 0.02)
         m.metallic = 0.0
         m.clearcoat = 1.0
-        m.clearcoatRoughness = .init(floatLiteral: empty ? 0.6 : 0.04)
-        m.specular = 0.9
-        var opacity: Float = dim ? 0.05 : empty ? 0.32 : 0.12
-        if let t = s.tint, !dim { opacity = max(opacity, Float(t.amount)) }
+        m.clearcoatRoughness = .init(floatLiteral: empty ? 0.6 : 0.02)
+        m.specular = 1.0
+        var opacity: Float = dim ? 0.05 : empty ? 0.35 : 0.14
+        if let t = s.tint, !dim { opacity = max(opacity, Float(t.amount) * 0.8) }
         m.blending = .transparent(opacity: .init(floatLiteral: opacity))
         m.faceCulling = .none
         return m
@@ -56,23 +59,25 @@ enum BottleEntity {
         var m = PhysicallyBasedMaterial()
         m.baseColor = .init(tint: c)
         m.emissiveColor = .init(color: c)
-        m.emissiveIntensity = 0.18
-        m.roughness = 0.12
-        m.clearcoat = 0.6
+        m.emissiveIntensity = 0.12
+        m.roughness = 0.2
+        m.clearcoat = 0.3
         if dim { m.blending = .transparent(opacity: 0.12) }
         m.faceCulling = .none
         return m
     }
 
+    /// Labels are cut out by their alpha and drawn in the opaque pass, so the
+    /// transparent glass can't sort over them and wash them out.
     static func paper(_ tex: TextureResource?, clear: Bool, tint: UIColor? = nil, dim: Bool, roughness: Float? = nil) -> PhysicallyBasedMaterial {
         var m = PhysicallyBasedMaterial()
         if let tex {
             m.baseColor = .init(tint: tint ?? .white, texture: .init(tex))
             m.blending = .transparent(opacity: .init(scale: dim ? 0.12 : 1, texture: .init(tex)))
+            if !dim { m.opacityThreshold = clear ? 0.25 : 0.5 }
         } else {
             m.baseColor = .init(tint: tint ?? UIColor(white: 0.93, alpha: 1))
         }
-        m.opacityThreshold = 0.02
         m.roughness = .init(floatLiteral: roughness ?? (clear ? 0.3 : 0.78))
         m.faceCulling = .none
         return m
