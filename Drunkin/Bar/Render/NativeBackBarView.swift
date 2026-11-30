@@ -84,7 +84,7 @@ struct NativeBackBarView: UIViewRepresentable {
             anchor.addChild(camera)
 
             let sun = DirectionalLight()
-            sun.light.intensity = 900
+            sun.light.intensity = 2400
             sun.light.color = UIColor(red: 1, green: 0.945, blue: 0.867, alpha: 1)
             sun.look(at: .zero, from: SIMD3(2, 6, 6), relativeTo: nil)
             anchor.addChild(sun)

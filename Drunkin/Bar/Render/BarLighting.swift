@@ -32,7 +32,7 @@ enum BarLighting {
 
     private static func set(_ r: EnvironmentResource, on view: ARView) {
         view.environment.lighting.resource = r
-        view.environment.lighting.intensityExponent = 0.6
+        view.environment.lighting.intensityExponent = 1.3
     }
 
     /// x: longitude (0 … 2π, centre = straight ahead, the camera's view), y: latitude (top = up).
@@ -40,7 +40,8 @@ enum BarLighting {
         guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         let W = CGFloat(width), H = CGFloat(height)
-        ctx.setFillColor(UIColor(red: 0.05, green: 0.035, blue: 0.025, alpha: 1).cgColor)
+        // The web app's warm ambient light (#ffd9b0 at 0.55) shows up as the room's base glow.
+        ctx.setFillColor(UIColor(red: 0.3, green: 0.22, blue: 0.15, alpha: 1).cgColor)
         ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
         func panel(_ lon: CGFloat, _ lat: CGFloat, _ w: CGFloat, _ h: CGFloat, _ c: UIColor) {
             // CoreGraphics' origin is bottom-left: latitude +90° is the top row.
