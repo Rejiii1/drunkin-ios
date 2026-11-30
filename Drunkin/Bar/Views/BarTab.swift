@@ -158,15 +158,20 @@ struct BarTab: View {
         if bar.shelf.entries.isEmpty {
             EmptyBarView()
         } else if show3D {
-            BarSceneView(data: bar.data, mode: .bar(arrange: arrange.rawValue, query: search)) { event in
-                switch event {
-                case .select(let id): path.append(BarRoute.expression(id))
-                case .pour(let id): pourFor = bar.shelf.entries.first { $0.expr.id == id }
-                case .bay: break
-                case .failed(let message): sceneError = message
+            // Full screen under the bars, like the web app under its header:
+            // the scene frames the shelves between the insets.
+            GeometryReader { geo in
+                BarSceneView(data: bar.data, mode: .bar(arrange: arrange.rawValue, query: search),
+                             insetTop: geo.safeAreaInsets.top, insetBottom: geo.safeAreaInsets.bottom) { event in
+                    switch event {
+                    case .select(let id): path.append(BarRoute.expression(id))
+                    case .pour(let id): pourFor = bar.shelf.entries.first { $0.expr.id == id }
+                    case .bay: break
+                    case .failed(let message): sceneError = message
+                    }
                 }
+                .ignoresSafeArea()
             }
-            .ignoresSafeArea(edges: .bottom)
         } else {
             List {
                 if search.isEmpty { BarSummaryRow() }

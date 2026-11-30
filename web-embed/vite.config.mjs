@@ -31,7 +31,7 @@ const webRoot = process.cwd();
 
 export default defineConfig({
   root: path.join(webRoot, 'ios-embed'),
-  base: '/',
+  base: './',
   publicDir: false,
   plugins: [artFiles(), react()],
   define: { __APP_VERSION__: JSON.stringify('ios') },

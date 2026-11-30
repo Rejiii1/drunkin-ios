@@ -11,6 +11,7 @@ struct ExpressionDetailView: View {
     @State private var exiting = false
     @State private var confirmDelete = false
     @State private var scene3DFailed = false
+    @State private var spin3D = false
 
     var body: some View {
         if let expr = bar.data.expressionByID[exprID] {
@@ -30,18 +31,18 @@ struct ExpressionDetailView: View {
         let current = live.first { $0.id == selected } ?? entry?.front ?? live.first
         let pours = bar.data.pours.filter { bar.data.expressionID(of: $0) == exprID }
         return List {
-            if BarScene.isAvailable && !scene3DFailed {
+            if BarScene.isAvailable && !scene3DFailed && spin3D {
                 Section {
                     BarSceneView(data: bar.data, mode: .detail(exprID: exprID, bottleID: current?.id)) { event in
                         if case .failed = event { scene3DFailed = true }
                     }
-                    .frame(height: 320)
+                    .frame(height: 360)
                     .listRowInsets(EdgeInsets())
                 }
                 .listRowBackground(Color.clear)
             }
             Section {
-                header(expr, brand, current, show2D: !BarScene.isAvailable || scene3DFailed)
+                header(expr, brand, current, show2D: !spin3D || scene3DFailed)
             }
             .listRowBackground(Color.clear)
 
@@ -168,7 +169,19 @@ struct ExpressionDetailView: View {
         var look = BottleLook(expr: expr, brand: brand, bottle: b)
         if b?.status == .open { look.fill = fill }
         return HStack(alignment: .bottom, spacing: 18) {
-            if show2D { BottleArt(look: look, height: 200) }
+            if show2D {
+                BottleArt(look: look, height: 200)
+                    .overlay(alignment: .bottomTrailing) {
+                        if BarScene.isAvailable && !scene3DFailed {
+                            Button { spin3D = true } label: {
+                                Label("3D", systemImage: "rotate.3d").font(.caption.weight(.semibold))
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Theme.amber)
+                            .foregroundStyle(Theme.onAmber)
+                        }
+                    }
+            }
             VStack(alignment: .leading, spacing: 6) {
                 Eyebrow(brand?.name ?? "")
                 Text(expr.name).font(.display(.title2)).foregroundStyle(Theme.cream)

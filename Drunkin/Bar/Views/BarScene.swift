@@ -84,10 +84,14 @@ final class BarSceneSchemeHandler: NSObject, WKURLSchemeHandler {
         guard file.path.hasPrefix(root.standardizedFileURL.path), let data = try? Data(contentsOf: file) else {
             task.didFailWithError(URLError(.fileDoesNotExist)); return
         }
-        let mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType
-            ?? (file.pathExtension == "js" ? "text/javascript" : "application/octet-stream")
+        let types = ["html": "text/html", "js": "text/javascript", "mjs": "text/javascript", "css": "text/css",
+                     "json": "application/json", "webp": "image/webp", "png": "image/png", "jpg": "image/jpeg",
+                     "svg": "image/svg+xml", "woff2": "font/woff2", "woff": "font/woff", "wasm": "application/wasm"]
+        let mime = types[file.pathExtension.lowercased()]
+            ?? UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
-                                       headerFields: ["Content-Type": mime, "Content-Length": "\(data.count)", "Cache-Control": "max-age=31536000"])!
+                                       headerFields: ["Content-Type": mime, "Content-Length": "\(data.count)",
+                                                      "Access-Control-Allow-Origin": "*", "Cache-Control": "max-age=31536000"])!
         task.didReceive(response)
         task.didReceive(data)
         task.didFinish()

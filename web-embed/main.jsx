@@ -147,4 +147,6 @@ function App() {
 
 window.addEventListener('error', (e) => post({ type: 'error', message: String(e.message) }));
 createRoot(document.getElementById('root')).render(<App />);
+// Local previews (web-embed/preview) hand data over before the app does.
+if (window.__DRUNKIN_PREVIEW__) set(window.__DRUNKIN_PREVIEW__);
 post({ type: 'ready', quality });

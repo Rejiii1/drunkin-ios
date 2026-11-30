@@ -21,7 +21,7 @@ final class BarStore {
         observer = NotificationCenter.default.addObserver(
             forName: .NSManagedObjectContextObjectsDidChange, object: persistence.context, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reload() }
+            MainActor.assumeIsolated { self?.scheduleReload() }
         }
     }
 
@@ -30,6 +30,20 @@ final class BarStore {
     var syncsWithICloud: Bool { persistence.mode == .iCloud }
 
     // MARK: Snapshot
+
+    @ObservationIgnored private var reloadPending = false
+
+    /// iCloud imports arrive as bursts of small saves; rebuild once per burst,
+    /// so the 3D bar isn't handed a new bar dozens of times a second.
+    private func scheduleReload() {
+        guard !reloadPending else { return }
+        reloadPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self else { return }
+            self.reloadPending = false
+            self.reload()
+        }
+    }
 
     func reload() {
         var d = BarData()
