@@ -111,6 +111,13 @@ try {
       fs.writeFileSync(path.join(outDir, 'art', file), Buffer.from(e[part], 'base64'));
       out[part] = file;
     }
+    const two = await call(`window.drunkinExport.bottle2d(${JSON.stringify(eid)})`);
+    for (const k of ['empty', 'full']) {
+      if (!two?.[k]) continue;
+      const file = `${eid}-2d-${k}.webp`;
+      fs.writeFileSync(path.join(outDir, 'art', file), Buffer.from(two[k], 'base64'));
+      out[`bottle2d${k === 'empty' ? 'Empty' : 'Full'}`] = file;
+    }
     manifest.expressions[eid] = out;
     n++;
   }

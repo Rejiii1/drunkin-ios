@@ -16,6 +16,13 @@ struct PourSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                if existing == nil && !pour.away && bottle.status != .empty {
+                    Section {
+                        PourStage(bottle: bottle, expr: expr, oz: pour.oz, style: pour.style)
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                }
                 Section {
                     Text(bar.data.fullName(expr)).font(.headline)
                     DatePicker("When", selection: $pour.pouredAt, in: ...Date())
@@ -349,6 +356,13 @@ struct RefillSheet: View {
         let r = from.map { PourMath.refill(target: t, source: $0, to: to) }
         return NavigationStack {
             Form {
+                if let from, let r {
+                    Section {
+                        RefillStage(from: from, to: target, fromAfter: r.sourceFill, toNow: current, toAfter: r.ml > 0 ? r.targetFill : current, ml: r.ml)
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                }
                 Section(blend ? "Pour from" : "Refill from") {
                     if blend { TextField("Search the shelf", text: $search) }
                     if sources.isEmpty { Text(blend ? "Nothing else on the shelf." : "No other bottle of this to refill from.").foregroundStyle(Theme.muted) }
@@ -406,5 +420,114 @@ struct RefillSheet: View {
                 to = blend ? min(1, current + 44 / Double(max(target.sizeML, 1))) : 1
             }
         }
+    }
+}
+
+
+/// The pour sheet's stage (PourSheet.jsx): the bottle at the level it will be
+/// left at, the pour size, and a Glencairn filling to match.
+struct PourStage: View {
+    let bottle: BottleValue
+    let expr: ExpressionInfo
+    var oz: Double
+    var style: String
+
+    var body: some View {
+        let before = BarStore.levelOf(bottle)
+        let after = max(0, before - PourMath.ozToFill(oz, ml: bottle.sizeML))
+        let liquid = Color(hexString: Flavor.liquidHex(expr)) ?? Theme.amber
+        HStack(alignment: .bottom, spacing: 0) {
+            VStack(spacing: 4) {
+                BottleThumb(expr: expr, brand: nil, bottle: BottleValue(expressionID: expr.id, status: .open, fill: after, sizeML: bottle.sizeML), height: 190)
+                    .shadow(color: .black.opacity(0.55), radius: 11, y: 18)
+                    .animation(.easeOut(duration: 0.35), value: after)
+                (Text(bottle.status == .sealed ? "Sealed" : "\(Int((before * 100).rounded()))%") + Text(" → ") + Text("\(Int((after * 100).rounded()))%").foregroundColor(Theme.amber).bold())
+                    .font(.footnote).foregroundStyle(Theme.muted).monospacedDigit()
+                Text(Flavor.sizeLabel(bottle.sizeML)).font(.caption2).foregroundStyle(Theme.muted)
+            }
+            .frame(maxWidth: .infinity)
+            VStack(spacing: 2) {
+                Text(PourMath.ozLabel(oz).replacingOccurrences(of: " oz", with: ""))
+                    .font(.display(.title2)).foregroundStyle(Theme.amber).monospacedDigit()
+                Text("OZ").font(.caption2).tracking(2).foregroundStyle(Theme.muted)
+                Image(systemName: "arrow.right").foregroundStyle(Theme.amber).padding(.top, 4)
+            }
+            .frame(width: 64)
+            .padding(.bottom, 60)
+            VStack(spacing: 4) {
+                GlencairnView(oz: oz, liquid: liquid, rocks: style == "rocks")
+                    .frame(height: 132)
+                    .frame(height: 190, alignment: .bottom)
+                    .animation(.easeOut(duration: 0.35), value: oz)
+                Text(Flavor.styles.first { $0.key == style }?.label ?? "Neat").font(.footnote).foregroundStyle(Theme.muted)
+                Text(" ").font(.caption2)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .padding(.top, 20)
+        .padding(.bottom, 16)
+        .padding(.horizontal, 12)
+        .background(
+            RadialGradient(colors: [Theme.amber.opacity(0.16), .clear], center: .bottom, startRadius: 0, endRadius: 260),
+            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+        )
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Theme.line))
+    }
+}
+
+/// The refill sheet's stage (RefillSheet.jsx): the bottle it comes from and
+/// the bottle it goes into, side by side at their relative sizes, with what moves.
+struct RefillStage: View {
+    let from: BottleValue
+    let to: BottleValue
+    let fromAfter: Double
+    let toNow: Double
+    let toAfter: Double
+    let ml: Double
+    @Environment(BarStore.self) private var bar
+
+    private static let stage: CGFloat = 190
+
+    /// The bigger bottle stands full height; the other is smaller, but gently.
+    private func drawnHeight(_ ml: Int, _ big: Int) -> CGFloat {
+        Self.stage * CGFloat(max(0.7, pow(Double(ml) / Double(max(big, 1)), 1.0 / 3).squareRoot()))
+    }
+
+    var body: some View {
+        let big = max(from.sizeML, to.sizeML)
+        HStack(alignment: .bottom, spacing: 0) {
+            side(from, fill: fromAfter, height: drawnHeight(from.sizeML, big),
+                 caption: Text("\(Int((BarStore.levelOf(from) * 100).rounded()))% → \(Int((fromAfter * 100).rounded()))%"))
+            VStack(spacing: 2) {
+                Text(PourMath.ozLabel(ml / PourMath.mlPerOz)).font(.display(.title3)).foregroundStyle(ml > 0 ? Theme.amber : Theme.muted).monospacedDigit()
+                Image(systemName: "arrow.right").foregroundStyle(ml > 0 ? Theme.amber : Theme.muted).padding(.top, 4)
+            }
+            .frame(width: 80)
+            .padding(.bottom, 60)
+            side(to, fill: toAfter, height: drawnHeight(to.sizeML, big),
+                 caption: Text("\(Int((toNow * 100).rounded()))% → ") + Text("\(Int((toAfter * 100).rounded()))%").foregroundColor(Theme.amber).bold())
+        }
+        .padding(.top, 20)
+        .padding(.bottom, 16)
+        .padding(.horizontal, 12)
+        .background(
+            RadialGradient(colors: [Theme.amber.opacity(0.16), .clear], center: .bottom, startRadius: 0, endRadius: 260),
+            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+        )
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Theme.line))
+    }
+
+    private func side(_ b: BottleValue, fill: Double, height: CGFloat, caption: Text) -> some View {
+        VStack(spacing: 4) {
+            if let e = bar.data.expressionByID[b.expressionID] {
+                BottleThumb(expr: e, brand: bar.data.brand(of: e), bottle: BottleValue(expressionID: e.id, status: .open, fill: fill, sizeML: b.sizeML), height: height)
+                    .shadow(color: .black.opacity(0.55), radius: 11, y: 18)
+                    .frame(height: Self.stage, alignment: .bottom)
+                    .animation(.easeOut(duration: 0.3), value: fill)
+            }
+            caption.font(.footnote).foregroundStyle(Theme.muted).monospacedDigit()
+            Text(Flavor.sizeLabel(b.sizeML)).font(.caption2).foregroundStyle(Theme.muted)
+        }
+        .frame(maxWidth: .infinity)
     }
 }

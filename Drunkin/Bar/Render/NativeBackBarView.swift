@@ -171,7 +171,7 @@ struct NativeBackBarView: UIViewRepresentable {
                 let b = p.bottleId.flatMap { parent.data.bottleByID[$0] }
                 let key = "\(p.exprId)|\(b?.status.rawValue ?? "")|\(Int(((b?.fill ?? 1) * 50).rounded()))|\(p.dead)"
                 if let existing = bottles[p.id], existing.key == key {
-                    if lifted != p.id { existing.entity.position = SIMD3(p.x, p.y, 0) }
+                    if lifted != p.id, carry?.id != p.id { existing.entity.position = SIMD3(p.x, p.y, 0) }
                     continue
                 }
                 bottles[p.id]?.entity.removeFromParent()
@@ -343,11 +343,82 @@ struct NativeBackBarView: UIViewRepresentable {
             }
         }
 
+        /// A held bottle (BackBar.jsx `pick`): on a company shelf it lifts and
+        /// follows the finger while the others make room; dropped in a new spot it
+        /// saves the order, let go where it was and it pours. Elsewhere, holding pours.
+        private struct Carry {
+            var id: String
+            var key: String
+            var slots: [SIMD2<Float>]
+            var ids: [String]
+            var from: Int
+            var at: Int
+            var moved = false
+            var start: CGPoint
+        }
+        private var carry: Carry?
+
         @objc private func onHold(_ g: UILongPressGestureRecognizer) {
-            guard g.state == .began, let view, let id = slot(at: g.location(in: view)),
-                  let p = roomScene?.placed.first(where: { $0.id == id }), !p.dead else { return }
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            parent.onEvent(.pour(p.exprId))
+            guard let view else { return }
+            let pt = g.location(in: view)
+            switch g.state {
+            case .began:
+                guard let id = slot(at: pt), let s = roomScene, let p = s.placed.first(where: { $0.id == id }), !p.dead else { return }
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                guard let key = p.reorder else {
+                    parent.onEvent(.pour(p.exprId))
+                    return
+                }
+                let group = s.placed.filter { $0.reorder == key }
+                let ids = group.map(\.id)
+                guard let from = ids.firstIndex(of: id) else { return }
+                carry = Carry(id: id, key: key, slots: group.map { SIMD2($0.x, $0.y) }, ids: ids, from: from, at: from, start: pt)
+                dragging = false
+                lifted = nil
+            case .changed:
+                guard var c = carry, let b = bottles[c.id] else { return }
+                if !c.moved && hypot(pt.x - c.start.x, pt.y - c.start.y) < 6 { return }
+                c.moved = true
+                guard let w = worldPoint(pt, z: 0.55) else { carry = c; return }
+                b.entity.position = SIMD3(w.x, w.y + 0.12, 0.55)
+                // Rows are further apart than bottles, so height counts for less.
+                var best = c.at, d = Float.infinity
+                for (i, s) in c.slots.enumerated() {
+                    let dist = hypot(s.x - w.x, (s.y - w.y) * 0.45)
+                    if dist < d { d = dist; best = i }
+                }
+                if best != c.at {
+                    c.at = best
+                    var next = c.ids.filter { $0 != c.id }
+                    next.insert(c.id, at: best)
+                    c.ids = next
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    for (i, id) in next.enumerated() where id != c.id {
+                        bottles[id]?.entity.position = SIMD3(c.slots[i].x, c.slots[i].y, 0)
+                    }
+                }
+                carry = c
+            default:
+                guard let c = carry else { return }
+                carry = nil
+                if c.moved, c.at != c.from, let s = roomScene {
+                    for (i, id) in c.ids.enumerated() { bottles[id]?.entity.position = SIMD3(c.slots[i].x, c.slots[i].y, 0) }
+                    let exprs = c.ids.compactMap { id in s.placed.first { $0.id == id }?.exprId }
+                    parent.onEvent(.reorder(exprs))
+                } else {
+                    if let s = roomScene, let p = s.placed.first(where: { $0.id == c.id }) {
+                        bottles[c.id]?.entity.position = SIMD3(p.x, p.y, 0)
+                        if !c.moved { parent.onEvent(.pour(p.exprId)) }
+                    }
+                }
+            }
+        }
+
+        /// Where a screen point meets the plane z = `z` in the bar.
+        private func worldPoint(_ pt: CGPoint, z: Float) -> SIMD3<Float>? {
+            guard let view, let ray = view.ray(through: pt), abs(ray.direction.z) > 1e-4 else { return nil }
+            let t = (z - ray.origin.z) / ray.direction.z
+            return ray.origin + ray.direction * t
         }
 
         /// A tapped bottle slides off the shelf toward you and turns once.

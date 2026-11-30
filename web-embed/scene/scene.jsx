@@ -39,7 +39,10 @@ function geometryOut(g) {
     const at = g.getAttribute(name);
     if (!at) return null;
     const out = new Float32Array(at.count * size);
-    for (let i = 0; i < at.count; i++) for (let k = 0; k < size; k++) out[i * size + k] = at.getComponent(i, k);
+    // Normalised attributes (vertex colours stored as bytes) come back as 0-255 from
+    // getComponent; scale them to 0-1 as the GPU would.
+    const max = !at.normalized ? 1 : at.array instanceof Uint8Array || at.array instanceof Uint8ClampedArray ? 255 : at.array instanceof Uint16Array ? 65535 : at.array instanceof Int8Array ? 127 : at.array instanceof Int16Array ? 32767 : 1;
+    for (let i = 0; i < at.count; i++) for (let k = 0; k < size; k++) out[i * size + k] = at.getComponent(i, k) / max;
     return b64(out);
   };
   const idx = g.getIndex();
@@ -150,8 +153,9 @@ async function compile({ data, arrange: by = 'company', decor = 'some', showcase
   const cases = showcasesOn ? showcases(data, derived.ix) : [];
   const sections = arrange(derived.entries, by, data.companies, cases);
   const bunker = derived.entries.filter((e) => e.backups.length);
-  const { placed, secs, width } = layout(stackShowcases(sections), bunker, derived.deadSoldiers, false);
   const company = by === 'company';
+  // On the company shelves a held bottle can be moved among its company's bottles (web app: onReorder).
+  const { placed, secs, width } = layout(stackShowcases(sections), bunker, derived.deadSoldiers, company);
   const letters = String(data.settings?.blantonsLetters || '');
   await new Promise((done) => {
     root.render(
@@ -180,6 +184,7 @@ async function compile({ data, arrange: by = 'company', decor = 'some', showcase
       section: p.section,
       badge: p.badge ?? null,
       dead: !!p.dead,
+      reorder: p.reorder ?? null,
     })),
   };
 }

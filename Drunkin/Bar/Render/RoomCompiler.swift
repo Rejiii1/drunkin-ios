@@ -75,6 +75,8 @@ struct RoomScene: Decodable {
         var section: String
         var badge: Int?
         var dead: Bool
+        /// Bottles sharing this key can be rearranged among themselves.
+        var reorder: String?
     }
 
     struct Consts: Decodable {

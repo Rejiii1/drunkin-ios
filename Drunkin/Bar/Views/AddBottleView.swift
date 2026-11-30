@@ -24,7 +24,7 @@ struct AddBottleView: View {
                 ForEach(results.prefix(200)) { e in
                     Button { chosen = e } label: {
                         HStack(spacing: 12) {
-                            BottleArt(look: BottleLook(expr: e, brand: bar.data.brand(of: e), bottle: nil), height: 44, showLabel: false)
+                            BottleThumb(expr: e, brand: bar.data.brand(of: e), bottle: nil, height: 44)
                                 .frame(width: 24)
                             VStack(alignment: .leading) {
                                 Text(bar.data.fullName(e)).foregroundStyle(Theme.cream)
@@ -67,7 +67,7 @@ struct NewBottleSheet: View {
             Form {
                 Section {
                     HStack(spacing: 14) {
-                        BottleArt(look: BottleLook(expr: expr, brand: bar.data.brand(of: expr), bottle: bottle), height: 120)
+                        BottleThumb(expr: expr, brand: bar.data.brand(of: expr), bottle: bottle, height: 120)
                         VStack(alignment: .leading) {
                             Eyebrow(bar.data.brand(of: expr)?.name ?? "")
                             Text(expr.name).font(.display(.title3))

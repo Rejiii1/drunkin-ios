@@ -9,6 +9,9 @@ import { labelCanvas, bandCanvas, tagCanvas, capCanvas, labelIsClear, bandIsClea
 import { artIdle } from '../../src/lib/labelKit.js';
 import { tagSpot } from '../../shared/shapes.js';
 import catalog from '../../seed/catalog.json';
+import { createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import BottleSvg, { bottlePropsFromEntry } from '../../src/components/BottleSvg.jsx';
 
 const b64 = (typed) => {
   const bytes = new Uint8Array(typed.buffer, typed.byteOffset, typed.byteLength);
@@ -127,7 +130,62 @@ async function ready() {
   return { fonts: labelFontsReady(), shapes: SHAPE_KEYS.length, expressions: exprs.length };
 }
 
+// --- 2D bottles (BottleSvg, the web app's list/grid/pour-sheet bottle) -----------
+// Two renders per whiskey: no liquid, and full. The app shows any fill level by
+// drawing the full one clipped at the level over the empty one.
+const SVG_VARS = { '--glass-body': 'rgba(255,240,220,0.07)', '--glass-edge': 'rgba(255,255,255,0.3)', '--glass-tint': '#ffffff' };
+const host = document.createElement('div');
+host.style.cssText = 'position:fixed;left:0;top:0;width:200px;height:320px;';
+document.body.appendChild(host);
+const root2d = createRoot(host);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function bottle2d(id, full) {
+  const e = exprs.find((x) => x.id === id);
+  const brand = brands.get(e.brandId);
+  const def = shapeOf(e.shape || 'classic');
+  const entry = { expr: e, brand };
+  const props = bottlePropsFromEntry(entry, { status: full ? 'sealed' : 'open', fill: full ? 1 : 0 });
+  props.photo = null;
+  root2d.render(createElement(BottleSvg, { ...props, style: { width: 200, height: 320 } }));
+  const want = def.label2 ? 2 : 1;
+  for (let i = 0; i < 60; i++) {
+    await sleep(50);
+    const svg = host.querySelector('svg');
+    if (svg && svg.querySelectorAll('image').length >= want) break;
+  }
+  await artIdle();
+  await sleep(30);
+  const svg = host.querySelector('svg');
+  if (!svg) return null;
+  let xml = new XMLSerializer().serializeToString(svg);
+  for (const [k, v] of Object.entries(SVG_VARS)) xml = xml.split(`var(${k})`).join(v);
+  // Label art comes as blob: URLs, which an SVG drawn as an image can't load: inline them.
+  for (const url of new Set(xml.match(/blob:[^"']+/g) || [])) {
+    // Downscaled first: the 2D bottle is small, and band art repeats in many slices.
+    const im = new Image();
+    im.src = url;
+    await im.decode();
+    const k = Math.min(1, 512 / Math.max(im.width, im.height));
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(im.width * k));
+    cv.height = Math.max(1, Math.round(im.height * k));
+    cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+    xml = xml.split(url).join(cv.toDataURL('image/webp', 0.85));
+  }
+  xml = xml.replace('<svg ', '<svg width="300" height="480" ');
+  const img = new Image();
+  img.src = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(xml)))}`;
+  await img.decode();
+  const c = document.createElement('canvas');
+  c.width = 300;
+  c.height = 480;
+  c.getContext('2d').drawImage(img, 0, 0, 300, 480);
+  return c.toDataURL('image/webp', 0.9).split(',')[1];
+}
+
 window.drunkinExport = {
+  bottle2d: async (id) => ({ empty: await bottle2d(id, false), full: await bottle2d(id, true) }),
   ready,
   shapes: () => [...SHAPE_KEYS],
   expressions: () => exprs.map((e) => e.id),

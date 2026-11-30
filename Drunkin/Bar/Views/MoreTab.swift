@@ -172,7 +172,7 @@ struct DeadSoldiersView: View {
     private func row(_ g: GoneBottle) -> some View {
         NavigationLink(value: BarRoute.expression(g.expr.id)) {
             HStack(spacing: 12) {
-                BottleArt(look: BottleLook(expr: g.expr, brand: g.brand, bottle: g.bottle), height: 48, showLabel: false)
+                BottleThumb(expr: g.expr, brand: g.brand, bottle: g.bottle, height: 48)
                 VStack(alignment: .leading) {
                     Text(bar.data.fullName(g.expr)).foregroundStyle(Theme.cream)
                     Text(subtitle(g.bottle)).font(.caption).foregroundStyle(Theme.muted)

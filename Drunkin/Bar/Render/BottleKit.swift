@@ -37,6 +37,9 @@ enum BottleKit {
         var band: String?
         var tag: String?
         var cap: String?
+        /// The 2D bottle (BottleSvg) with no liquid and full, 300 x 480.
+        var bottle2dEmpty: String?
+        var bottle2dFull: String?
     }
 
     struct Manifest: Decodable {

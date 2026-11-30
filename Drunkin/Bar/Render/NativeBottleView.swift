@@ -99,7 +99,9 @@ struct NativeBottleView: UIViewRepresentable {
             // Frame the whole bottle with a little room, like the web app's detail view.
             let fov = Float(30 * Double.pi / 180)
             let dist = (shape.height * 0.62) / tan(fov / 2) + shape.maxR
-            camera.position = SIMD3(0, 0.02, dist)
+            // A touch above the bottle's middle, looking slightly down, as the
+            // web app's detail view sits (not up at it from the base).
+            camera.position = SIMD3(0, shape.height * 0.16, dist)
             camera.look(at: SIMD3(0, 0, 0), from: camera.position, relativeTo: nil)
         }
 

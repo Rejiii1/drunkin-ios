@@ -25,7 +25,7 @@ struct PickTab: View {
                     if let s = spun, let e = bar.data.expressionByID[s.exprID] {
                         NavigationLink(value: BarRoute.expression(s.exprID)) {
                             HStack(spacing: 12) {
-                                BottleArt(look: BottleLook(expr: e, brand: bar.data.brand(of: e), bottle: bar.data.bottleByID[s.id]), height: 70)
+                                BottleThumb(expr: e, brand: bar.data.brand(of: e), bottle: bar.data.bottleByID[s.id], height: 70)
                                 VStack(alignment: .leading) {
                                     Text(s.brand).font(.caption).foregroundStyle(Theme.muted)
                                     Text(e.name).font(.headline).foregroundStyle(Theme.cream)

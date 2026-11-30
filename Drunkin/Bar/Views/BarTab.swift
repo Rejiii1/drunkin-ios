@@ -176,6 +176,7 @@ struct BarTab: View {
                             case .bay(let key): here = key
                             case .chips(let list): chips = list
                             case .failed: nativeFailed = true
+                            case .reorder(let ids): saveOrder(ids)
                             }
                         }
                     } else {
@@ -188,6 +189,7 @@ struct BarTab: View {
                     case .bay(let key): here = key
                     case .chips(let list): chips = list
                     case .failed(let message): sceneError = message
+                    case .reorder: break
                     }
                 }
                     }
@@ -214,6 +216,16 @@ struct BarTab: View {
 }
 
 extension BarTab {
+    /// Your own order for a company's bottles (the web app's shelf order: each
+    /// whiskey's `sort`).
+    func saveOrder(_ ids: [String]) {
+        for (i, id) in ids.enumerated() {
+            guard var e = bar.data.expressionByID[id], e.sort != i else { continue }
+            e.sort = i
+            bar.save(e)
+        }
+    }
+
     /// The web app's bay chips: tap to swing the shelf there; the bay in the
     /// middle of the view lights up as you swipe.
     var chipRow: some View {
@@ -304,7 +316,7 @@ struct ShelfEntryRow: View {
     var body: some View {
         let e = entry.expr
         HStack(spacing: 14) {
-            BottleArt(look: BottleLook(expr: e, brand: entry.brand, bottle: entry.front), height: 64, showLabel: false)
+            BottleThumb(expr: e, brand: entry.brand, bottle: entry.front, height: 64)
                 .frame(width: 34)
             VStack(alignment: .leading, spacing: 3) {
                 Text(entry.brand?.name ?? "").font(.caption).foregroundStyle(Theme.muted).lineLimit(1)

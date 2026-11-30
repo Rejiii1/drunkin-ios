@@ -167,7 +167,8 @@ enum RoomBuilder {
         if glassy { p.specular = 1.0 }
         if let id = m.normalMap, let tex = texture(id, s, .normal) { p.normal = .init(texture: tx(tex)) }
         if let e = m.emissive, e != "#000000", m.emissiveIntensity > 0 {
-            p.emissiveColor = .init(color: BottleEntity.color(e))
+            // A vertex-coloured glow (the decanters' whiskey) glows in its own colour.
+            p.emissiveColor = .init(color: tint != nil ? color : BottleEntity.color(e))
             p.emissiveIntensity = m.emissiveIntensity
         }
         if m.transparent {

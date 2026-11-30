@@ -69,7 +69,7 @@ struct ExpressionDetailView: View {
                     ForEach(live) { b in
                         Button { selected = b.id; fill = b.fill } label: {
                             HStack {
-                                BottleArt(look: BottleLook(expr: expr, brand: brand, bottle: b), height: 40, showLabel: false)
+                                BottleThumb(expr: expr, brand: brand, bottle: b, height: 40)
                                 VStack(alignment: .leading) {
                                     Text(b.status == .open ? "Open, \(Int((b.fill * 100).rounded()))%" : "Sealed").foregroundStyle(Theme.cream)
                                     Text(bottleSubtitle(b)).font(.caption).foregroundStyle(Theme.muted)
