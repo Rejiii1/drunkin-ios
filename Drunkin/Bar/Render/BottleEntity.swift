@@ -49,7 +49,7 @@ enum BottleEntity {
         return m
     }
 
-    static func liquid(_ hex: String, shape s: BottleKit.ShapeInfo, dim: Bool) -> PhysicallyBasedMaterial {
+    static func liquid(_ hex: String, shape s: BottleKit.ShapeInfo, dim: Bool, seeThrough: Bool = false) -> PhysicallyBasedMaterial {
         var c = color(s.shelfLiquid ?? hex)
         if let t = s.tint {
             var h: CGFloat = 0, sat: CGFloat = 0, l: CGFloat = 0, a: CGFloat = 0
@@ -62,8 +62,18 @@ enum BottleEntity {
         m.emissiveIntensity = 0.35
         m.roughness = 0.2
         m.clearcoat = 0.3
-        if dim { m.blending = .transparent(opacity: 0.12) }
-        m.faceCulling = .none
+        if dim {
+            m.blending = .transparent(opacity: 0.12)
+            m.faceCulling = .none
+        } else if seeThrough {
+            // Light passes through bourbon (the web app's transmission): what's
+            // behind it, a back label above all, shows through tinted amber.
+            m.blending = .transparent(opacity: 0.62)
+            m.emissiveIntensity = 0.5
+            m.faceCulling = .back
+        } else {
+            m.faceCulling = .none
+        }
         return m
     }
 
@@ -144,7 +154,7 @@ enum BottleEntity {
             e.components.set(ModelSortGroupComponent(group: group, order: order[name] ?? 0))
             root.addChild(e)
         }
-        if fill > 0.005 { part("liquid", BottleKit.liquid(s, fill: fill), liquid(art.liquid, shape: s, dim: dim)) }
+        if fill > 0.005 { part("liquid", BottleKit.liquid(s, fill: fill), liquid(art.liquid, shape: s, dim: dim, seeThrough: detail || s.labelCenterBack)) }
         part("glass", BottleKit.mesh(s.meshes["glass"]), glass(s, empty: empty, dim: dim))
         part("label", BottleKit.mesh(s.meshes["label"]),
              paper(BottleKit.texture(art.label, maxPixels: px), mask: BottleKit.alpha(art.label, maxPixels: px), clear: art.labelClear, tint: s.shelfLabel.map { color($0) }, dim: dim))
