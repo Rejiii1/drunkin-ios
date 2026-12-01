@@ -90,6 +90,11 @@ struct NativeBottleView: UIViewRepresentable {
         func show(exprID: String, bottle: BottleValue?) {
             let key = (exprID, bottle?.status, bottle?.fill)
             if let s = shown, s.0 == key.0, s.1 == key.1, s.2 == key.2 { return }
+            // Only the level moved (the fill gauge): swap the whiskey, keep the rest.
+            if let s = shown, s.0 == key.0, s.1 == key.1, key.1 == .open, setLevel(exprID, bottle?.fill ?? 0) {
+                shown = key
+                return
+            }
             shown = key
             bottleEntity?.removeFromParent()
             guard let e = BottleEntity.make(exprID: exprID, bottle: bottle, detail: true), let shape = BottleKit.shape(BottleKit.manifest?.expressions[exprID]?.shape) else { return }
@@ -103,6 +108,18 @@ struct NativeBottleView: UIViewRepresentable {
             // web app's detail view sits (not up at it from the base).
             camera.position = SIMD3(0, shape.height * 0.16, dist)
             camera.look(at: SIMD3(0, 0, 0), from: camera.position, relativeTo: nil)
+        }
+
+        private func setLevel(_ exprID: String, _ fill: Double) -> Bool {
+            guard let shape = BottleKit.shape(BottleKit.manifest?.expressions[exprID]?.shape),
+                  let liquid = bottleEntity?.findEntity(named: "liquid") as? ModelEntity else { return false }
+            if let mesh = BottleKit.liquid(shape, fill: fill) {
+                liquid.model?.mesh = mesh
+                liquid.isEnabled = true
+            } else {
+                liquid.isEnabled = false
+            }
+            return true
         }
 
         @objc private func onPan(_ g: UIPanGestureRecognizer) {

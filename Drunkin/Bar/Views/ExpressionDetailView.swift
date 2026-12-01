@@ -35,8 +35,21 @@ struct ExpressionDetailView: View {
         return List {
             if NativeBottleView.isAvailable {
                 Section {
-                    NativeBottleView(exprID: exprID, bottle: current)
+                    // The web app's hero: the bottle, with the fill gauge stood
+                    // up beside it; dragging it moves the whiskey as you go.
+                    NativeBottleView(exprID: exprID, bottle: shownBottle(current))
                         .frame(height: 380)
+                        .overlay(alignment: .trailing) {
+                            if let b = current, b.status == .open {
+                                VStack(spacing: 6) {
+                                    Text("\(Int((fill * 100).rounded()))%")
+                                        .font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.amber)
+                                    FillGauge(value: $fill) { bar.updateBottle(b.id) { $0.fill = fill } }
+                                }
+                                .padding(.vertical, 20)
+                                .padding(.trailing, 14)
+                            }
+                        }
                         .listRowInsets(EdgeInsets())
                 }
                 .listRowBackground(Color.clear)
@@ -52,6 +65,7 @@ struct ExpressionDetailView: View {
             }
             Section {
                 header(expr, brand, current, show2D: !NativeBottleView.isAvailable && (!spin3D || scene3DFailed))
+                stats(expr, current, backups: max(0, live.filter { $0.status == .sealed }.count - (current?.status == .sealed ? 1 : 0)))
             }
             .listRowBackground(Color.clear)
 
@@ -207,13 +221,42 @@ struct ExpressionDetailView: View {
         .padding(.vertical, 8)
     }
 
+    @ViewBuilder private func openControls(_ b: BottleValue, liveCount: Int) -> some View {
+        Button { bar.updateBottle(b.id) { $0.status = .empty; $0.fill = 0; $0.killedAt = Date() } } label: {
+            Label("Finished it 💀", systemImage: "checkmark.circle")
+        }
+        if liveCount > 1 {
+            Toggle("Pour from this one", isOn: Binding(get: { b.isDefault }, set: { v in bar.updateBottle(b.id) { $0.isDefault = v } }))
+        }
+    }
+
+    /// The bottle as drawn: an open one at the gauge's level while you drag.
+    private func shownBottle(_ b: BottleValue?) -> BottleValue? {
+        guard var b, b.status == .open else { return b }
+        b.fill = fill
+        return b
+    }
+
+    /// Proof, age, what's left and your rating, big, as the web app's bottle page has them.
+    private func stats(_ expr: ExpressionInfo, _ b: BottleValue?, backups: Int) -> some View {
+        let rating = bar.shelf.entries.first(where: { $0.expr.id == exprID })?.stats?.rating
+        let left: String = b.map { $0.status == .sealed ? "Full" : "\(Int((($0.status == .open ? fill : $0.fill) * 100).rounded()))%" } ?? "—"
+        return HStack(spacing: 8) {
+            BigStat(label: "Proof", value: Flavor.proofLabel(expr.proof), sub: "")
+            BigStat(label: "Age", value: expr.age.map { "\(Int($0))" } ?? "NAS", sub: expr.age != nil ? "years" : "")
+            BigStat(label: "Left", value: left, sub: backups > 0 ? "+\(backups) sealed" : "")
+            BigStat(label: "Rating", value: rating.map { $0.formatted() } ?? "—", sub: rating == nil ? "unrated" : "")
+        }
+        .padding(.bottom, 6)
+    }
+
     @ViewBuilder private func bottleControls(_ b: BottleValue, liveCount: Int) -> some View {
         switch b.status {
         case .sealed:
             Button { bar.updateBottle(b.id) { $0.status = .open; $0.openedAt = Date() } } label: {
                 Label("Crack it open", systemImage: "seal")
             }
-        case .open:
+        case .open where !NativeBottleView.isAvailable:
             VStack(alignment: .leading) {
                 HStack {
                     Text("How full?")
@@ -226,12 +269,9 @@ struct ExpressionDetailView: View {
                 .accessibilityLabel("Fill level")
                 .sensoryFeedback(.selection, trigger: Int(fill * 10))
             }
-            Button { bar.updateBottle(b.id) { $0.status = .empty; $0.fill = 0; $0.killedAt = Date() } } label: {
-                Label("Finished it 💀", systemImage: "checkmark.circle")
-            }
-            if liveCount > 1 {
-                Toggle("Pour from this one", isOn: Binding(get: { b.isDefault }, set: { v in bar.updateBottle(b.id) { $0.isDefault = v } }))
-            }
+            openControls(b, liveCount: liveCount)
+        case .open:
+            openControls(b, liveCount: liveCount)
         case .empty:
             EmptyView()
         }
@@ -333,4 +373,71 @@ struct FlavorRadar: View {
 
 extension Array {
     subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
+}
+
+private struct BigStat: View {
+    var label: String
+    var value: String
+    var sub: String
+
+    var body: some View {
+        VStack(spacing: 2) {
+            Text(label.uppercased()).font(.caption2.weight(.medium)).tracking(1.2).foregroundStyle(Theme.muted)
+            Text(value).font(.display(.title2)).foregroundStyle(Theme.cream).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            Text(sub.isEmpty ? " " : sub).font(.caption2).foregroundStyle(Theme.muted)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+/// The web app's FillGauge: its slider stood on end beside the bottle. Drag
+/// anywhere on it; ticks at quarters, a click each tenth, saved on release.
+struct FillGauge: View {
+    @Binding var value: Double
+    var onCommit: () -> Void
+
+    var body: some View {
+        GeometryReader { geo in
+            let h = max(1, geo.size.height - 32)
+            ZStack(alignment: .top) {
+                Capsule().fill(Color.black.opacity(0.3))
+                    .overlay(Capsule().stroke(Color.white.opacity(0.08)))
+                Capsule().fill(Color.white.opacity(0.1))
+                    .frame(width: 8, height: h)
+                    .overlay(alignment: .bottom) {
+                        Capsule().fill(LinearGradient(colors: [Theme.amber.opacity(0.6), Theme.amber], startPoint: .bottom, endPoint: .top))
+                            .frame(height: h * value)
+                    }
+                    .offset(y: 16)
+                ForEach([0.25, 0.5, 0.75], id: \.self) { t in
+                    Rectangle().fill(Color.white.opacity(0.12)).frame(width: 28, height: 1).offset(y: 16 + h * (1 - t))
+                }
+                Circle().fill(Theme.night).overlay(Circle().stroke(Theme.amber, lineWidth: 2))
+                    .frame(width: 24, height: 24)
+                    .shadow(color: .black.opacity(0.45), radius: 5, y: 2)
+                    .offset(y: 16 + h * (1 - value) - 12)
+            }
+            .frame(width: 44)
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { g in
+                        let v = 1 - (g.location.y - 16) / h
+                        value = (max(0, min(1, v)) * 100).rounded() / 100
+                    }
+                    .onEnded { _ in onCommit() }
+            )
+        }
+        .frame(width: 44)
+        .sensoryFeedback(.selection, trigger: Int(value * 10))
+        .accessibilityElement()
+        .accessibilityLabel("How full")
+        .accessibilityValue("\(Int((value * 100).rounded())) percent")
+        .accessibilityAdjustableAction { d in
+            value = max(0, min(1, value + (d == .increment ? 0.05 : -0.05)))
+            onCommit()
+        }
+    }
 }
