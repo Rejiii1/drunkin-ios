@@ -1,7 +1,7 @@
 name: Drunkin
 options:
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "18.0"
   createIntermediateGroups: true
   developmentLanguage: en
 configFiles:
@@ -29,6 +29,12 @@ targets:
       # The 3D bar, built from the private web repo by web-embed/build.sh in the
       # TestFlight workflow. Absent in CI test builds; the app falls back to 2D.
       - path: BarScene
+        type: folder
+        optional: true
+        buildPhase: resources
+      # Native bottle meshes and label art, exported from the web app's bottle
+      # code by web-embed/build.sh in the TestFlight workflow.
+      - path: BottleKit
         type: folder
         optional: true
         buildPhase: resources

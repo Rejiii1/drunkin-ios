@@ -1,0 +1,194 @@
+// Runs the web app's own bottle code (shared/shapes.js, src/three/parts.js,
+// src/lib/labelArt.js) in headless Chrome at build time and hands every
+// bottle's meshes and label art to run.mjs, which writes them for the native
+// renderer. Nothing here ships in the app; only its output does.
+import { SHAPE_KEYS, shapeOf, totalH, maxR, fillHeight, tagKind } from '../../shared/shapes.js';
+import { liquidColor } from '../../shared/flavor.js';
+import { glassGeometry, innerGeometry, labelGeometry, bandGeometry, tagGeometry, capGeometry, labelAspect } from '../../src/three/parts.js';
+import { labelCanvas, bandCanvas, tagCanvas, capCanvas, labelIsClear, bandIsClear, hasCapArt, primeLabels, labelSpecOf, labelFontsReady } from '../../src/lib/labelArt.js';
+import { artIdle } from '../../src/lib/labelKit.js';
+import { tagSpot } from '../../shared/shapes.js';
+import catalog from '../../seed/catalog.json';
+import { createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import BottleSvg, { bottlePropsFromEntry } from '../../src/components/BottleSvg.jsx';
+
+const b64 = (typed) => {
+  const bytes = new Uint8Array(typed.buffer, typed.byteOffset, typed.byteLength);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+
+// position/normal/uv as float32, index as uint32 (null when not indexed).
+function mesh(g) {
+  if (!g) return null;
+  if (!g.getAttribute('normal')) g.computeVertexNormals();
+  const pos = g.getAttribute('position');
+  const nor = g.getAttribute('normal');
+  const uv = g.getAttribute('uv');
+  const n = pos.count;
+  const p = new Float32Array(n * 3);
+  const q = new Float32Array(n * 3);
+  const t = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) {
+    p.set([pos.getX(i), pos.getY(i), pos.getZ(i)], i * 3);
+    q.set([nor.getX(i), nor.getY(i), nor.getZ(i)], i * 3);
+    if (uv) t.set([uv.getX(i), uv.getY(i)], i * 2);
+  }
+  const idx = g.getIndex();
+  return { count: n, position: b64(p), normal: b64(q), uv: b64(t), index: idx ? b64(Uint32Array.from(idx.array)) : null };
+}
+
+function shape(key) {
+  const def = shapeOf(key);
+  const cap = capGeometry(key);
+  const tags = {};
+  for (const kind of ['card', 'cask']) {
+    try {
+      tags[kind] = mesh(tagGeometry(key, kind));
+    } catch {
+      /* no tag spot */
+    }
+  }
+  return {
+    key,
+    height: totalH(def),
+    maxR: maxR(def),
+    fill: def.fill,
+    fillHeights: Array.from({ length: 51 }, (_, i) => fillHeight(def, i / 50)),
+    tint: def.tint || null,
+    shelfLiquid: def.shelfLiquid || null,
+    shelfLabel: def.shelfLabel || null,
+    labelCenterBack: !!def.label2?.center,
+    cap: { kind: def.cap.kind, glass: !!def.cap.glass, figureColor: def.cap.figure?.color || null },
+    labelAspect: labelAspect(key),
+    bandAspect: def.label2 ? labelAspect(key, 'label2') : null,
+    meshes: {
+      glass: mesh(glassGeometry(key)),
+      inner: mesh(innerGeometry(key)),
+      label: mesh(labelGeometry(key)),
+      band: mesh(bandGeometry(key)),
+      tagCard: tags.card || null,
+      tagCask: tags.cask || null,
+      cap: mesh(cap.main),
+      cork: mesh(cap.cork),
+      collar: mesh(cap.collar),
+      figure: mesh(cap.figure),
+    },
+  };
+}
+
+const image = (canvas) => (canvas ? canvas.toDataURL('image/webp', 0.92).split(',')[1] : null);
+
+const brands = new Map(catalog.brands.map((b) => [b.id, b]));
+const exprs = catalog.expressions.map((e) => ({ ...e, brandId: e.brandId || e.brand }));
+
+function expression(id) {
+  const e = exprs.find((x) => x.id === id);
+  const brand = brands.get(e.brandId);
+  const key = e.shape || 'classic';
+  const def = shapeOf(key);
+  const spec = labelSpecOf(e, brand);
+  const L = spec.label;
+  const capColor = e.cap || brand?.cap || (def.cap.kind === 'foil' ? L.accent : null);
+  const capArt = ['foil', 'screw', 'stopper'].includes(def.cap.kind) && hasCapArt(L);
+  const tk = tagKind(e.name);
+  let tag = null;
+  if (L.tag) {
+    const t = tagSpot(def, tk);
+    tag = image(tagCanvas(spec, t.w / t.h, false).canvas);
+  }
+  return {
+    id,
+    shape: key,
+    liquid: liquidColor(e),
+    labelClear: labelIsClear(L),
+    bandClear: bandIsClear(L),
+    capColor: capColor || null,
+    collarColor: L.collar || '#141210',
+    tagKind: L.tag ? tk : null,
+    label: image(labelCanvas(spec, labelAspect(key), false).canvas),
+    band: def.label2 ? image(bandCanvas(spec, labelAspect(key, 'label2'), false).canvas) : null,
+    tag,
+    cap: capArt ? image(capCanvas(spec, false).canvas) : null,
+  };
+}
+
+async function ready() {
+  primeLabels(exprs.map((e) => labelSpecOf(e, brands.get(e.brandId))));
+  for (let i = 0; i < 600 && !labelFontsReady(); i++) await new Promise((r) => setTimeout(r, 100));
+  // Paint everything once so every painter asks for its art, then wait for it.
+  for (const e of exprs) {
+    try {
+      expression(e.id);
+    } catch {
+      /* painted again below */
+    }
+  }
+  await artIdle();
+  return { fonts: labelFontsReady(), shapes: SHAPE_KEYS.length, expressions: exprs.length };
+}
+
+// --- 2D bottles (BottleSvg, the web app's list/grid/pour-sheet bottle) -----------
+// Two renders per whiskey: no liquid, and full. The app shows any fill level by
+// drawing the full one clipped at the level over the empty one.
+const SVG_VARS = { '--glass-body': 'rgba(255,240,220,0.07)', '--glass-edge': 'rgba(255,255,255,0.3)', '--glass-tint': '#ffffff' };
+const host = document.createElement('div');
+host.style.cssText = 'position:fixed;left:0;top:0;width:200px;height:320px;';
+document.body.appendChild(host);
+const root2d = createRoot(host);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function bottle2d(id, full) {
+  const e = exprs.find((x) => x.id === id);
+  const brand = brands.get(e.brandId);
+  const def = shapeOf(e.shape || 'classic');
+  const entry = { expr: e, brand };
+  const props = bottlePropsFromEntry(entry, { status: full ? 'sealed' : 'open', fill: full ? 1 : 0 });
+  props.photo = null;
+  root2d.render(createElement(BottleSvg, { ...props, style: { width: 200, height: 320 } }));
+  const want = def.label2 ? 2 : 1;
+  for (let i = 0; i < 60; i++) {
+    await sleep(50);
+    const svg = host.querySelector('svg');
+    if (svg && svg.querySelectorAll('image').length >= want) break;
+  }
+  await artIdle();
+  await sleep(30);
+  const svg = host.querySelector('svg');
+  if (!svg) return null;
+  let xml = new XMLSerializer().serializeToString(svg);
+  for (const [k, v] of Object.entries(SVG_VARS)) xml = xml.split(`var(${k})`).join(v);
+  // Label art comes as blob: URLs, which an SVG drawn as an image can't load: inline them.
+  for (const url of new Set(xml.match(/blob:[^"']+/g) || [])) {
+    // Downscaled first: the 2D bottle is small, and band art repeats in many slices.
+    const im = new Image();
+    im.src = url;
+    await im.decode();
+    const k = Math.min(1, 512 / Math.max(im.width, im.height));
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(im.width * k));
+    cv.height = Math.max(1, Math.round(im.height * k));
+    cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+    xml = xml.split(url).join(cv.toDataURL('image/webp', 0.85));
+  }
+  xml = xml.replace('<svg ', '<svg width="300" height="480" ');
+  const img = new Image();
+  img.src = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(xml)))}`;
+  await img.decode();
+  const c = document.createElement('canvas');
+  c.width = 300;
+  c.height = 480;
+  c.getContext('2d').drawImage(img, 0, 0, 300, 480);
+  return c.toDataURL('image/webp', 0.9).split(',')[1];
+}
+
+window.drunkinExport = {
+  bottle2d: async (id) => ({ empty: await bottle2d(id, false), full: await bottle2d(id, true) }),
+  ready,
+  shapes: () => [...SHAPE_KEYS],
+  expressions: () => exprs.map((e) => e.id),
+  shape,
+  expression,
+};

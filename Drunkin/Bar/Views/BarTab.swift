@@ -119,6 +119,7 @@ struct BarTab: View {
     @State private var chips: [BarChip] = []
     @State private var here: String?
     @State private var focus: BarFocus?
+    @State private var nativeFailed = false
 
     private var show3D: Bool { mode == "3d" && BarScene.isAvailable && sceneError == nil && !bar.shelf.entries.isEmpty }
 
@@ -164,6 +165,21 @@ struct BarTab: View {
             // Full screen under the bars, like the web app under its header:
             // the scene frames the shelves between the insets.
             GeometryReader { geo in
+                Group {
+                    if NativeBackBarView.isAvailable && !nativeFailed {
+                        NativeBackBarView(data: bar.data, arrange: arrange.rawValue,
+                                          insetTop: geo.safeAreaInsets.top + (chips.isEmpty ? 0 : 48), insetBottom: geo.safeAreaInsets.bottom,
+                                          focus: focus, active: path.isEmpty && pourFor == nil) { event in
+                            switch event {
+                            case .select(let id): path.append(BarRoute.expression(id))
+                            case .pour(let id): pourFor = bar.shelf.entries.first { $0.expr.id == id }
+                            case .bay(let key): here = key
+                            case .chips(let list): chips = list
+                            case .failed: nativeFailed = true
+                            case .reorder(let ids): saveOrder(ids)
+                            }
+                        }
+                    } else {
                 BarSceneView(data: bar.data, mode: .bar(arrange: arrange.rawValue, query: search),
                              insetTop: geo.safeAreaInsets.top + (chips.isEmpty ? 0 : 48), insetBottom: geo.safeAreaInsets.bottom,
                              focus: focus) { event in
@@ -173,10 +189,13 @@ struct BarTab: View {
                     case .bay(let key): here = key
                     case .chips(let list): chips = list
                     case .failed(let message): sceneError = message
+                    case .reorder: break
+                    }
+                }
                     }
                 }
                 .ignoresSafeArea()
-                .overlay(alignment: .top) { chipRow.padding(.top, geo.safeAreaInsets.top) }
+                .overlay(alignment: .top) { chipRow }
             }
         } else {
             List {
@@ -197,6 +216,16 @@ struct BarTab: View {
 }
 
 extension BarTab {
+    /// Your own order for a company's bottles (the web app's shelf order: each
+    /// whiskey's `sort`).
+    func saveOrder(_ ids: [String]) {
+        for (i, id) in ids.enumerated() {
+            guard var e = bar.data.expressionByID[id], e.sort != i else { continue }
+            e.sort = i
+            bar.save(e)
+        }
+    }
+
     /// The web app's bay chips: tap to swing the shelf there; the bay in the
     /// middle of the view lights up as you swipe.
     var chipRow: some View {
@@ -287,7 +316,7 @@ struct ShelfEntryRow: View {
     var body: some View {
         let e = entry.expr
         HStack(spacing: 14) {
-            BottleArt(look: BottleLook(expr: e, brand: entry.brand, bottle: entry.front), height: 64, showLabel: false)
+            BottleThumb(expr: e, brand: entry.brand, bottle: entry.front, height: 64)
                 .frame(width: 34)
             VStack(alignment: .leading, spacing: 3) {
                 Text(entry.brand?.name ?? "").font(.caption).foregroundStyle(Theme.muted).lineLimit(1)

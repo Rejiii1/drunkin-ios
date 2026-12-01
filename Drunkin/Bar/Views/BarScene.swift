@@ -108,6 +108,8 @@ struct BarChip: Hashable, Identifiable {
 
 enum BarSceneEvent: Equatable {
     case select(String), pour(String), bay(String), failed(String), chips([BarChip])
+    /// A company shelf put in a new order: its whiskeys, left to right.
+    case reorder([String])
 }
 
 /// A request to swing the shelf to a bay; `token` makes a repeat tap a new jump.

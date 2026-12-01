@@ -8,6 +8,7 @@ struct AddBottleView: View {
     @State private var search = ""
     @State private var chosen: ExpressionInfo?
     @State private var creating = false
+    @State private var added = false
 
     var body: some View {
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
@@ -17,14 +18,14 @@ struct AddBottleView: View {
         .sorted { bar.data.fullName($0).localizedCaseInsensitiveCompare(bar.data.fullName($1)) == .orderedAscending }
         List {
             Section {
-                Button { creating = true } label: { Label("Not listed? Add a new whiskey", systemImage: "plus.circle") }
+                Button { Keyboard.hide(); creating = true } label: { Label("Not listed? Add a new whiskey", systemImage: "plus.circle") }
             }
             .listRowBackground(Theme.card)
             Section(q.isEmpty ? "Catalog" : "Matches") {
                 ForEach(results.prefix(200)) { e in
-                    Button { chosen = e } label: {
+                    Button { Keyboard.hide(); chosen = e } label: {
                         HStack(spacing: 12) {
-                            BottleArt(look: BottleLook(expr: e, brand: bar.data.brand(of: e), bottle: nil), height: 44, showLabel: false)
+                            BottleThumb(expr: e, brand: bar.data.brand(of: e), bottle: nil, height: 44)
                                 .frame(width: 24)
                             VStack(alignment: .leading) {
                                 Text(bar.data.fullName(e)).foregroundStyle(Theme.cream)
@@ -44,7 +45,11 @@ struct AddBottleView: View {
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search the catalog")
         .navigationTitle("Add a bottle")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $chosen) { e in NewBottleSheet(expr: e) { dismiss() } }
+        // Leave the add screen once the sheet has gone, not while it is still
+        // closing (that left the search keyboard hanging over the bar).
+        .sheet(item: $chosen, onDismiss: { if added { added = false; Keyboard.hide(); dismiss() } }) { e in
+            NewBottleSheet(expr: e) { added = true }
+        }
         .sheet(isPresented: $creating) {
             ExpressionEditor(expr: ExpressionInfo(id: "", brand: "", name: "")) { e in
                 DispatchQueue.main.async { chosen = e }
@@ -67,7 +72,7 @@ struct NewBottleSheet: View {
             Form {
                 Section {
                     HStack(spacing: 14) {
-                        BottleArt(look: BottleLook(expr: expr, brand: bar.data.brand(of: expr), bottle: bottle), height: 120)
+                        BottleThumb(expr: expr, brand: bar.data.brand(of: expr), bottle: bottle, height: 120)
                         VStack(alignment: .leading) {
                             Eyebrow(bar.data.brand(of: expr)?.name ?? "")
                             Text(expr.name).font(.display(.title3))
@@ -104,6 +109,7 @@ struct NewBottleSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add") {
+                        Keyboard.hide()
                         for i in 0..<count {
                             var b = bottle
                             b.id = UUID().uuidString
@@ -114,11 +120,17 @@ struct NewBottleSheet: View {
                             if b.status == .open { b.openedAt = Date() }
                             bar.save(b)
                         }
-                        dismiss()
                         onDone()
+                        dismiss()
                     }
                 }
             }
         }
+    }
+}
+
+enum Keyboard {
+    static func hide() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 }
