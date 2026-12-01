@@ -424,7 +424,7 @@ struct FillGauge: View {
             .highPriorityGesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { g in
-                        let v = 1 - (g.location.y - 16) / h
+                        let v = Double(1 - (g.location.y - 16) / h)
                         value = (max(0, min(1, v)) * 100).rounded() / 100
                     }
                     .onEnded { _ in onCommit() }
