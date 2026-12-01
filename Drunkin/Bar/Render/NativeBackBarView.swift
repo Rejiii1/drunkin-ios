@@ -54,6 +54,11 @@ struct NativeBackBarView: UIViewRepresentable {
         private var compileTask: Task<Void, Never>?
         private var compiledFor: String?
         private var lastFocus: Int?
+        /// The bar as it last looked, shown over the view until the real one
+        /// has been built, so opening the app never shows an empty room.
+        private var cover: UIImageView?
+        private var shownOnce = false
+        private static var coverURL: URL { RoomCompiler.cacheDir.appendingPathComponent("bar-cover.jpg") }
 
         // Rig state (names follow BackBar.jsx).
         private var x: Float?
@@ -79,6 +84,15 @@ struct NativeBackBarView: UIViewRepresentable {
 
         func attach(_ view: ARView) {
             self.view = view
+            if let img = UIImage(contentsOfFile: Self.coverURL.path) {
+                let iv = UIImageView(image: img)
+                iv.frame = view.bounds
+                iv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                iv.contentMode = .scaleAspectFill
+                iv.clipsToBounds = true
+                view.addSubview(iv)
+                cover = iv
+            }
             view.scene.addAnchor(anchor)
             camera.camera.fieldOfViewInDegrees = fov
             anchor.addChild(camera)
@@ -160,6 +174,28 @@ struct NativeBackBarView: UIViewRepresentable {
             parent.onEvent(.chips(s.secs.map { BarChip(key: $0.key, label: $0.key == "bunker" ? "Bunker" : $0.key == "dead" ? "Dead" : $0.label) }))
             placeBottles(s)
             frame()
+            if !shownOnce {
+                shownOnce = true
+                revealAndRemember()
+            }
+        }
+
+        /// Lifts the cover once the real bar has drawn a frame or two, then
+        /// keeps a fresh picture of it for next time.
+        private func revealAndRemember() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+                guard let self, let cover = self.cover else { return }
+                self.cover = nil
+                UIView.animate(withDuration: 0.25, animations: { cover.alpha = 0 }, completion: { _ in cover.removeFromSuperview() })
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let view = self?.view, view.window != nil, view.bounds.width > 0 else { return }
+                view.snapshot(saveToHDR: false) { image in
+                    guard let data = image?.jpegData(compressionQuality: 0.8) else { return }
+                    let url = Self.coverURL
+                    DispatchQueue.global(qos: .utility).async { try? data.write(to: url, options: .atomic) }
+                }
+            }
         }
 
         /// Bottles are native and keyed by what they look like, so a pour
