@@ -23,7 +23,7 @@ const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json:
 
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(path.join(outDir, 'meshes'), { recursive: true });
-fs.mkdirSync(path.join(outDir, 'art'), { recursive: true });
+fs.mkdirSync(path.join(outDir, 'art', 'batch'), { recursive: true });
 
 function writeMesh(file, m) {
   const p = Buffer.from(m.position, 'base64');
@@ -117,7 +117,9 @@ try {
         const files = {};
         for (const part of ['label', 'band']) {
           if (!art[part]) continue;
-          files[part] = `${eid}-${batch}-${part}.webp`;
+          // Its own folder: stagg-24A-label.webp would be stagg-24a-label.webp (the 24A batch's own
+          // expression) on a case-insensitive disk, and one would overwrite the other.
+          files[part] = `batch/${eid}-${batch}-${part}.webp`;
           fs.writeFileSync(path.join(outDir, 'art', files[part]), Buffer.from(art[part], 'base64'));
         }
         out.batches[batch] = files;
