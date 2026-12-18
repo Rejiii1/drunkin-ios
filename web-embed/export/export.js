@@ -81,8 +81,10 @@ function shape(key) {
 }
 
 // A brand display that stands one bottle of each batch (derive.js eachBottle) labels each with its
-// batch: those bottles get their label and band painted for every batch they might carry.
+// batch: those bottles get their label and band painted for every batch they might carry. A batch
+// in the catalog as its own expression (stagg-24a) already wears its own batch.
 const BATCH_SHAPES = new Set(['stagg']);
+const BATCH_EXPRESSIONS = new Set(['stagg']);
 const BATCH_KEYS = [22, 23, 24, 25, 26, 27].flatMap((y) => [...'ABCDEF'].map((l) => `${y}${l}`));
 
 const image = (canvas) => (canvas ? canvas.toDataURL('image/webp', 0.92).split(',')[1] : null);
@@ -118,7 +120,7 @@ function expression(id) {
     band: def.label2 ? image(bandCanvas(spec, labelAspect(key, 'label2'), false).canvas) : null,
     tag,
     cap: capArt ? image(capCanvas(spec, false).canvas) : null,
-    batches: BATCH_SHAPES.has(key)
+    batches: BATCH_SHAPES.has(key) && BATCH_EXPRESSIONS.has(id)
       ? Object.fromEntries(
           BATCH_KEYS.map((batch) => {
             const s = { ...spec, batch };
