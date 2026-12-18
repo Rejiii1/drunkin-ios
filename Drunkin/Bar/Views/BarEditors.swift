@@ -104,7 +104,7 @@ struct PourSheet: View {
     }
 
     private var whoSection: some View {
-        Section("Who it's for") {
+        Section {
             WrapLayout(spacing: 8) {
                 PersonChip(name: "Me", on: personID == nil) { personID = nil }
                 ForEach(recentPeople) { p in
@@ -125,6 +125,8 @@ struct PourSheet: View {
                         .buttonStyle(.bordered).tint(Theme.amber)
                 }
             }
+        } header: {
+            Text("Who it's for")
         } footer: {
             Text("Pours for someone else stay in the log but don't count toward your ratings.")
         }
