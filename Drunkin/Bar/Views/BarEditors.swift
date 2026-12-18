@@ -10,7 +10,8 @@ struct PourSheet: View {
     @State private var pour = PourValue()
     @State private var rated = false
     @State private var rating = 7.0
-    @State private var forSomeoneElse = false
+    @State private var personID: String?
+    @State private var addingPerson = false
     @State private var personName = ""
 
     var body: some View {
@@ -57,7 +58,7 @@ struct PourSheet: View {
                     if rated {
                         HStack {
                             Slider(value: $rating, in: 1...10, step: 0.5)
-                            Text(rating.formatted()).monospacedDigit().foregroundStyle(Theme.amber).frame(width: 36)
+                            RatingValue(rating: rating)
                         }
                     }
                 }
@@ -66,10 +67,26 @@ struct PourSheet: View {
                     Toggle("Had it somewhere else", isOn: $pour.away)
                     if pour.away { TextField("Where", text: $pour.place) }
                 }
-                Section {
-                    Toggle("Poured for someone else", isOn: $forSomeoneElse)
-                    if forSomeoneElse {
-                        TextField("Their name", text: $personName)
+                Section("Who it's for") {
+                    WrapLayout(spacing: 8) {
+                        PersonChip(name: "Me", on: personID == nil) { personID = nil }
+                        ForEach(recentPeople) { p in
+                            PersonChip(name: p.name, on: personID == p.id) { personID = personID == p.id ? nil : p.id }
+                        }
+                        if !addingPerson {
+                            PersonChip(name: "+ Someone", on: false, muted: true) { addingPerson = true }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    if addingPerson {
+                        HStack {
+                            TextField("Their name", text: $personName)
+                                .textInputAutocapitalization(.words)
+                                .submitLabel(.done)
+                                .onSubmit(addPerson)
+                            Button(personName.trimmingCharacters(in: .whitespaces).isEmpty ? "Cancel" : "Add", action: addPerson)
+                                .buttonStyle(.bordered).tint(Theme.amber)
+                        }
                     }
                 } footer: {
                     Text("Pours for someone else stay in the log but don't count toward your ratings.")
@@ -87,10 +104,7 @@ struct PourSheet: View {
                     pour = existing
                     rated = existing.rating != nil
                     rating = existing.rating ?? 7
-                    if let pid = existing.personID, let p = bar.data.people.first(where: { $0.id == pid }) {
-                        forSomeoneElse = true
-                        personName = p.name
-                    }
+                    personID = existing.personID
                 } else {
                     pour.bottleID = bottle.id
                     pour.expressionID = expr.id
@@ -104,16 +118,64 @@ struct PourSheet: View {
         var p = pour
         p.rating = rated ? rating : nil
         if p.style != "cocktail" { p.cocktail = "" }
-        if forSomeoneElse && !personName.trimmingCharacters(in: .whitespaces).isEmpty {
-            let name = personName.trimmingCharacters(in: .whitespaces)
-            p.personID = bar.data.people.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.id
-                ?? bar.save(PersonValue(name: name))
-        } else {
-            p.personID = nil
-        }
+        if addingPerson { addPerson() }
+        p.personID = personID
         if !p.away { p.place = "" }
         if existing == nil { bar.logPour(p) } else { bar.updatePour(p) }
         dismiss()
+    }
+
+    /// People you've poured for, most recent first (as the web app's picker).
+    private var recentPeople: [PersonValue] {
+        var last: [String: Date] = [:]
+        for q in bar.data.pours { if let id = q.personID, q.pouredAt > (last[id] ?? .distantPast) { last[id] = q.pouredAt } }
+        return bar.data.people
+            .filter { !$0.hidden || $0.id == personID }
+            .sorted { (last[$0.id] ?? .distantPast, $1.name) > (last[$1.id] ?? .distantPast, $0.name) }
+    }
+
+    /// A name used before comes back rather than doubling up.
+    private func addPerson() {
+        let name = personName.trimmingCharacters(in: .whitespaces)
+        if !name.isEmpty {
+            personID = bar.data.people.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.id
+                ?? bar.save(PersonValue(name: name))
+        }
+        personName = ""
+        addingPerson = false
+    }
+}
+
+struct PersonChip: View {
+    var name: String
+    var on: Bool
+    var muted = false
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Text(name)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(on ? Color.black : (muted ? Theme.muted : Theme.cream))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(on ? Theme.amber : Theme.cream.opacity(0.08), in: Capsule())
+                .overlay(Capsule().stroke(Theme.cream.opacity(on ? 0 : 0.15)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// A rating's number with its word from the scale beside it: "8 Excellent".
+struct RatingValue: View {
+    var rating: Double?
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            Text(rating.map { $0.formatted() } ?? "–").font(.body.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.amber)
+            if let rating { Text(Flavor.ratingWord(rating)).font(.caption2).foregroundStyle(Theme.muted).lineLimit(1).fixedSize() }
+        }
+        .frame(minWidth: 44, alignment: .trailing)
     }
 }
 
@@ -131,7 +193,12 @@ struct PourRow: View {
                 if !pour.notes.isEmpty { Text(pour.notes).font(.footnote).foregroundStyle(Theme.cream.opacity(0.85)) }
             }
             Spacer()
-            if let r = pour.rating { Text("★ \(r.formatted())").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.amber) }
+            if let r = pour.rating {
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text("★ \(r.formatted())").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.amber)
+                    Text(Flavor.ratingWord(r)).font(.caption2).foregroundStyle(Theme.muted)
+                }
+            }
         }
     }
 

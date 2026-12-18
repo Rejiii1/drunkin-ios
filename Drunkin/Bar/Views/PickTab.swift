@@ -218,7 +218,7 @@ struct FlightDetailView: View {
             HStack {
                 Text("Rating")
                 Slider(value: Binding(get: { note.rating ?? 5 }, set: { v in update(f, bottleID) { $0.rating = v } }), in: 1...10, step: 0.5)
-                Text(note.rating.map { $0.formatted() } ?? "–").monospacedDigit().foregroundStyle(Theme.amber).frame(width: 32)
+                RatingValue(rating: note.rating)
             }
             TextField("Notes", text: Binding(get: { note.notes }, set: { v in update(f, bottleID) { $0.notes = v } }), axis: .vertical)
         }

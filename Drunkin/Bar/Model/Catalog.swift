@@ -192,6 +192,10 @@ enum Flavor {
         ("infinity", "Infinity Bottle"),
     ]
 
+    /// The word for a 1-10 rating, the web app's scale: 7 is Very Good, 10 is Perfect.
+    static let ratingWords = ["Fail", "Disgusting", "Poor", "Bad", "Sub-par", "Good (Average)", "Very Good", "Great", "Excellent", "Incredible", "Perfect"]
+    static func ratingWord(_ r: Double) -> String { ratingWords[min(10, max(0, Int((r + 1e-6).rounded(.down))))] }
+
     static func tagLabel(_ key: String) -> String { tags.first { $0.key == key }?.label ?? key }
 
     struct Mood: Hashable, Identifiable {
