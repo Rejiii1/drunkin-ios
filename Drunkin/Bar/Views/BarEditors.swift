@@ -24,73 +24,10 @@ struct PourSheet: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 }
-                Section {
-                    Text(bar.data.fullName(expr)).font(.headline)
-                    DatePicker("When", selection: $pour.pouredAt, in: ...Date())
-                    Picker("How", selection: $pour.style) {
-                        ForEach(Flavor.styles, id: \.key) { Text($0.label).tag($0.key) }
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("How much")
-                            Spacer()
-                            Text(PourMath.ozLabel(pour.oz)).monospacedDigit().foregroundStyle(Theme.amber)
-                        }
-                        HStack(spacing: 8) {
-                            ForEach(PourMath.sizes, id: \.self) { oz in
-                                Button(PourMath.ozLabel(oz)) { pour.oz = oz }
-                                    .buttonStyle(.bordered)
-                                    .tint(pour.oz == oz ? Theme.amber : Theme.muted)
-                            }
-                        }
-                        Stepper("Exact", value: $pour.oz, in: 0.25...8, step: 0.25).labelsHidden()
-                        if existing == nil && !pour.away && bottle.status != .empty {
-                            let left = max(0, PourMath.ozLeft(bottle) - pour.oz)
-                            Text("Leaves about \(PourMath.ozLabel(left)) in the bottle.").font(.caption).foregroundStyle(Theme.muted)
-                        }
-                    }
-                    if pour.style == "cocktail" {
-                        TextField("Which cocktail?", text: $pour.cocktail)
-                    }
-                }
-                Section("Rating") {
-                    Toggle("Rate it", isOn: $rated)
-                    if rated {
-                        HStack {
-                            Slider(value: $rating, in: 1...10, step: 0.5)
-                            RatingValue(rating: rating)
-                        }
-                    }
-                }
-                Section("Notes") {
-                    TextField("What you tasted", text: $pour.notes, axis: .vertical).lineLimit(2...6)
-                    Toggle("Had it somewhere else", isOn: $pour.away)
-                    if pour.away { TextField("Where", text: $pour.place) }
-                }
-                Section("Who it's for") {
-                    WrapLayout(spacing: 8) {
-                        PersonChip(name: "Me", on: personID == nil) { personID = nil }
-                        ForEach(recentPeople) { p in
-                            PersonChip(name: p.name, on: personID == p.id) { personID = personID == p.id ? nil : p.id }
-                        }
-                        if !addingPerson {
-                            PersonChip(name: "+ Someone", on: false, muted: true) { addingPerson = true }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    if addingPerson {
-                        HStack {
-                            TextField("Their name", text: $personName)
-                                .textInputAutocapitalization(.words)
-                                .submitLabel(.done)
-                                .onSubmit(addPerson)
-                            Button(personName.trimmingCharacters(in: .whitespaces).isEmpty ? "Cancel" : "Add", action: addPerson)
-                                .buttonStyle(.bordered).tint(Theme.amber)
-                        }
-                    }
-                } footer: {
-                    Text("Pours for someone else stay in the log but don't count toward your ratings.")
-                }
+                pourSection
+                ratingSection
+                notesSection
+                whoSection
             }
             .screen()
             .navigationTitle(existing == nil ? "Log a pour" : "Edit pour")
@@ -114,6 +51,85 @@ struct PourSheet: View {
         }
     }
 
+    private var pourSection: some View {
+        Section {
+            Text(bar.data.fullName(expr)).font(.headline)
+            DatePicker("When", selection: $pour.pouredAt, in: ...Date())
+            Picker("How", selection: $pour.style) {
+                ForEach(Flavor.styles, id: \.key) { Text($0.label).tag($0.key) }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("How much")
+                    Spacer()
+                    Text(PourMath.ozLabel(pour.oz)).monospacedDigit().foregroundStyle(Theme.amber)
+                }
+                HStack(spacing: 8) {
+                    ForEach(PourMath.sizes, id: \.self) { oz in
+                        Button(PourMath.ozLabel(oz)) { pour.oz = oz }
+                            .buttonStyle(.bordered)
+                            .tint(pour.oz == oz ? Theme.amber : Theme.muted)
+                    }
+                }
+                Stepper("Exact", value: $pour.oz, in: 0.25...8, step: 0.25).labelsHidden()
+                if existing == nil && !pour.away && bottle.status != .empty {
+                    let left = max(0, PourMath.ozLeft(bottle) - pour.oz)
+                    Text("Leaves about \(PourMath.ozLabel(left)) in the bottle.").font(.caption).foregroundStyle(Theme.muted)
+                }
+            }
+            if pour.style == "cocktail" {
+                TextField("Which cocktail?", text: $pour.cocktail)
+            }
+        }
+    }
+
+    private var ratingSection: some View {
+        Section("Rating") {
+            Toggle("Rate it", isOn: $rated)
+            if rated {
+                HStack {
+                    Slider(value: $rating, in: 1...10, step: 0.5)
+                    RatingValue(rating: rating)
+                }
+            }
+        }
+    }
+
+    private var notesSection: some View {
+        Section("Notes") {
+            TextField("What you tasted", text: $pour.notes, axis: .vertical).lineLimit(2...6)
+            Toggle("Had it somewhere else", isOn: $pour.away)
+            if pour.away { TextField("Where", text: $pour.place) }
+        }
+    }
+
+    private var whoSection: some View {
+        Section("Who it's for") {
+            WrapLayout(spacing: 8) {
+                PersonChip(name: "Me", on: personID == nil) { personID = nil }
+                ForEach(recentPeople) { p in
+                    PersonChip(name: p.name, on: personID == p.id) { personID = personID == p.id ? nil : p.id }
+                }
+                if !addingPerson {
+                    PersonChip(name: "+ Someone", on: false, muted: true) { addingPerson = true }
+                }
+            }
+            .padding(.vertical, 4)
+            if addingPerson {
+                HStack {
+                    TextField("Their name", text: $personName)
+                        .textInputAutocapitalization(.words)
+                        .submitLabel(.done)
+                        .onSubmit(addPerson)
+                    Button(personName.trimmingCharacters(in: .whitespaces).isEmpty ? "Cancel" : "Add", action: addPerson)
+                        .buttonStyle(.bordered).tint(Theme.amber)
+                }
+            }
+        } footer: {
+            Text("Pours for someone else stay in the log but don't count toward your ratings.")
+        }
+    }
+
     private func save() {
         var p = pour
         p.rating = rated ? rating : nil
@@ -131,7 +147,11 @@ struct PourSheet: View {
         for q in bar.data.pours { if let id = q.personID, q.pouredAt > (last[id] ?? .distantPast) { last[id] = q.pouredAt } }
         return bar.data.people
             .filter { !$0.hidden || $0.id == personID }
-            .sorted { (last[$0.id] ?? .distantPast, $1.name) > (last[$1.id] ?? .distantPast, $0.name) }
+            .sorted { a, b in
+                let ta: Date = last[a.id] ?? .distantPast
+                let tb: Date = last[b.id] ?? .distantPast
+                return ta != tb ? ta > tb : a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            }
     }
 
     /// A name used before comes back rather than doubling up.
