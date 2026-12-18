@@ -134,8 +134,12 @@ enum BottleEntity {
     // MARK: Build
 
     /// A bottle entity, or nil when the bundle has no art for this whiskey.
-    static func make(exprID: String, bottle: BottleValue?, dim: Bool = false, detail: Bool = false) -> Entity? {
-        guard let man = BottleKit.manifest, let art = man.expressions[exprID], let s = BottleKit.shape(art.shape) else { return nil }
+    static func make(exprID: String, bottle: BottleValue?, batch: String? = nil, dim: Bool = false, detail: Bool = false) -> Entity? {
+        guard let man = BottleKit.manifest, var art = man.expressions[exprID], let s = BottleKit.shape(art.shape) else { return nil }
+        if let batch, let b = art.batches?[batch] {
+            art.label = b.label ?? art.label
+            art.band = b.band ?? art.band
+        }
         let empty = bottle?.status == .empty
         let fill = empty ? 0 : bottle?.status == .sealed || bottle == nil ? 1 : (bottle?.fill ?? 0)
         let root = Entity()
@@ -145,7 +149,8 @@ enum BottleEntity {
         let group = ModelSortGroup(depthPass: nil)
         // A back label (label2.center, e.g. Elmer T. Lee's portrait) goes first,
         // so it shows through the whiskey and glass in front of it.
-        let order: [String: Int32] = ["liquid": 1, "glass": 2, "label": 3, "band": s.labelCenterBack ? 0 : 3, "tag": 3, "cap": 4, "cork": 4, "collar": 4, "figure": 4]
+        let darkBack = s.labelDarkBack ?? false
+        let order: [String: Int32] = ["liquid": 1, "glass": 2, "label": 3, "band": s.labelCenterBack ? 0 : 3, "backInk": 0, "tag": 3, "cap": 4, "cork": 4, "collar": 4, "figure": 4]
         let px = detail ? nil : 512
         func part(_ name: String, _ mesh: MeshResource?, _ mat: Material) {
             guard let mesh else { return }
@@ -158,7 +163,14 @@ enum BottleEntity {
         part("glass", BottleKit.mesh(s.meshes["glass"]), glass(s, empty: empty, dim: dim))
         part("label", BottleKit.mesh(s.meshes["label"]),
              paper(BottleKit.texture(art.label, maxPixels: px), mask: BottleKit.alpha(art.label, maxPixels: px), clear: art.labelClear, tint: s.shelfLabel.map { color($0) }, dim: dim))
-        if s.meshes["band"] != nil {
+        if s.meshes["band"] != nil, darkBack {
+            // A black back label: its print faces out the back, and from the
+            // front, through the whiskey, it is plain black paper.
+            part("band", BottleKit.mesh(s.meshes["band"]), paper(BottleKit.texture(art.band, maxPixels: px), mask: BottleKit.alpha(art.band, maxPixels: px), clear: art.bandClear, dim: dim, roughness: 0.8))
+            var ink = UnlitMaterial(color: UIColor(red: 0.02, green: 0.012, blue: 0.008, alpha: 1))
+            if dim { ink.blending = .transparent(opacity: 0.12) }
+            part("backInk", BottleKit.insideOut(s.meshes["band"]), ink)
+        } else if s.meshes["band"] != nil {
             part("band", s.labelCenterBack ? BottleKit.insideOut(s.meshes["band"]) : BottleKit.mesh(s.meshes["band"]), paper(BottleKit.texture(art.band, maxPixels: px), mask: BottleKit.alpha(art.band, maxPixels: px), clear: art.bandClear, dim: dim, roughness: 0.8))
         }
         if let tk = art.tagKind, art.tag != nil {

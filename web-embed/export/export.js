@@ -61,6 +61,7 @@ function shape(key) {
     shelfLiquid: def.shelfLiquid || null,
     shelfLabel: def.shelfLabel || null,
     labelCenterBack: !!def.label2?.center,
+    labelDarkBack: !!def.label2?.dark,
     cap: { kind: def.cap.kind, glass: !!def.cap.glass, figureColor: def.cap.figure?.color || null },
     labelAspect: labelAspect(key),
     bandAspect: def.label2 ? labelAspect(key, 'label2') : null,
@@ -78,6 +79,11 @@ function shape(key) {
     },
   };
 }
+
+// A brand display that stands one bottle of each batch (derive.js eachBottle) labels each with its
+// batch: those bottles get their label and band painted for every batch they might carry.
+const BATCH_SHAPES = new Set(['stagg']);
+const BATCH_KEYS = [22, 23, 24, 25, 26, 27].flatMap((y) => [...'ABCDEF'].map((l) => `${y}${l}`));
 
 const image = (canvas) => (canvas ? canvas.toDataURL('image/webp', 0.92).split(',')[1] : null);
 
@@ -112,6 +118,14 @@ function expression(id) {
     band: def.label2 ? image(bandCanvas(spec, labelAspect(key, 'label2'), false).canvas) : null,
     tag,
     cap: capArt ? image(capCanvas(spec, false).canvas) : null,
+    batches: BATCH_SHAPES.has(key)
+      ? Object.fromEntries(
+          BATCH_KEYS.map((batch) => {
+            const s = { ...spec, batch };
+            return [batch, { label: image(labelCanvas(s, labelAspect(key), false).canvas), band: def.label2 ? image(bandCanvas(s, labelAspect(key, 'label2'), false).canvas) : null }];
+          })
+        )
+      : null,
   };
 }
 
@@ -148,7 +162,7 @@ async function bottle2d(id, full) {
   const props = bottlePropsFromEntry(entry, { status: full ? 'sealed' : 'open', fill: full ? 1 : 0 });
   props.photo = null;
   root2d.render(createElement(BottleSvg, { ...props, style: { width: 200, height: 320 } }));
-  const want = def.label2 ? 2 : 1;
+  const want = def.label2 && !def.label2.dark ? 2 : 1;
   for (let i = 0; i < 60; i++) {
     await sleep(50);
     const svg = host.querySelector('svg');

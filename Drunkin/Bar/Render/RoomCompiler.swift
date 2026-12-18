@@ -70,6 +70,8 @@ struct RoomScene: Decodable {
     struct Placed: Decodable, Hashable {
         var id: String
         var exprId: String
+        /// The batch this slot is labelled with (a brand display's bottle of each batch).
+        var batch: String?
         var bottleId: String?
         var x: Float
         var y: Float

@@ -20,6 +20,9 @@ enum BottleKit {
         var shelfLiquid: String?
         var shelfLabel: String?
         var labelCenterBack: Bool
+        /// The back label is black paper (label2.dark): from the front, through
+        /// the whiskey, it shows as plain black; its print faces out the back.
+        var labelDarkBack: Bool?
         var cap: Cap
         var meshes: [String: String]
     }
@@ -40,6 +43,14 @@ enum BottleKit {
         /// The 2D bottle (BottleSvg) with no liquid and full, 300 x 480.
         var bottle2dEmpty: String?
         var bottle2dFull: String?
+        /// Label and band painted with each batch, for a brand display that
+        /// stands one bottle of each batch (Stagg).
+        var batches: [String: BatchArt]?
+    }
+
+    struct BatchArt: Decodable {
+        var label: String?
+        var band: String?
     }
 
     struct Manifest: Decodable {

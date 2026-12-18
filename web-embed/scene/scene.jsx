@@ -178,6 +178,7 @@ async function compile({ data, arrange: by = 'company', decor = 'some', showcase
     placed: placed.map((p) => ({
       id: p.id,
       exprId: p.entry.expr.id,
+      batch: p.entry.expr.batch || null,
       bottleId: p.bottle?.id ?? null,
       x: p.x,
       y: p.y,

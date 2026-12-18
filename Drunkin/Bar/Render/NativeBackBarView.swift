@@ -205,7 +205,7 @@ struct NativeBackBarView: UIViewRepresentable {
             for p in s.placed {
                 seen.insert(p.id)
                 let b = p.bottleId.flatMap { parent.data.bottleByID[$0] }
-                let key = "\(p.exprId)|\(b?.status.rawValue ?? "")|\(Int(((b?.fill ?? 1) * 50).rounded()))|\(p.dead)"
+                let key = "\(p.exprId)|\(p.batch ?? "")|\(b?.status.rawValue ?? "")|\(Int(((b?.fill ?? 1) * 50).rounded()))|\(p.dead)"
                 if let existing = bottles[p.id], existing.key == key {
                     if lifted != p.id, carry?.id != p.id { existing.entity.position = SIMD3(p.x, p.y, 0) }
                     continue
@@ -213,7 +213,7 @@ struct NativeBackBarView: UIViewRepresentable {
                 bottles[p.id]?.entity.removeFromParent()
                 var value = b
                 if p.dead { value?.status = .empty }
-                guard let e = BottleEntity.make(exprID: p.exprId, bottle: value) else { continue }
+                guard let e = BottleEntity.make(exprID: p.exprId, bottle: value, batch: p.batch) else { continue }
                 let holder = Entity()
                 holder.name = "slot:\(p.id)"
                 holder.addChild(e)

@@ -111,6 +111,18 @@ try {
       fs.writeFileSync(path.join(outDir, 'art', file), Buffer.from(e[part], 'base64'));
       out[part] = file;
     }
+    if (e.batches) {
+      out.batches = {};
+      for (const [batch, art] of Object.entries(e.batches)) {
+        const files = {};
+        for (const part of ['label', 'band']) {
+          if (!art[part]) continue;
+          files[part] = `${eid}-${batch}-${part}.webp`;
+          fs.writeFileSync(path.join(outDir, 'art', files[part]), Buffer.from(art[part], 'base64'));
+        }
+        out.batches[batch] = files;
+      }
+    }
     const two = await call(`window.drunkinExport.bottle2d(${JSON.stringify(eid)})`);
     for (const k of ['empty', 'full']) {
       if (!two?.[k]) continue;
