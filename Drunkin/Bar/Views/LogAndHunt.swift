@@ -8,9 +8,11 @@ struct LogTab: View {
     var body: some View {
         NavigationStack {
             let q = search.lowercased()
+            // A drink's other bottles show on its own row, not as pours of their own.
             let pours = bar.data.pours.filter { p in
-                q.isEmpty || bar.data.fullName(bar.data.expression(bar.data.expressionID(of: p))).lowercased().contains(q)
+                p.mixID == nil && (q.isEmpty || bar.data.fullName(bar.data.expression(bar.data.expressionID(of: p))).lowercased().contains(q)
                     || p.notes.lowercased().contains(q)
+                    || Cocktails.name(of: p.cocktail, custom: bar.customCocktails).lowercased().contains(q))
             }
             let days = Dictionary(grouping: pours) { Calendar.current.startOfDay(for: $0.pouredAt) }
             List {
@@ -33,7 +35,7 @@ struct LogTab: View {
             }
             .listStyle(.insetGrouped)
             .screen()
-            .searchable(text: $search, prompt: "Bottle or note")
+            .searchable(text: $search, prompt: "Bottle, drink or note")
             .navigationTitle("Log")
             .navigationBarTitleDisplayMode(.inline)
             .sheet(item: $editing) { p in

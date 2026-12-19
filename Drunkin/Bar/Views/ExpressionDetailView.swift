@@ -145,6 +145,8 @@ struct ExpressionDetailView: View {
             }
             .listRowBackground(Theme.card)
 
+            if let entry { CocktailsForBottle(entry: entry) }
+
             if !pours.isEmpty {
                 Section("Your pours") {
                     ForEach(pours.prefix(20)) { p in PourRow(pour: p, showName: false) }

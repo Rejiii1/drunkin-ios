@@ -9,6 +9,9 @@ enum BarRoute: Hashable {
     case insights
     case importWeb
     case flight(String)
+    case cocktails
+    /// A recipe, and the bottle to make it with (an expression id), if one was chosen.
+    case cocktail(String, String?)
 }
 
 extension View {
@@ -23,6 +26,8 @@ extension View {
             case .insights: InsightsView()
             case .importWeb: ImportWebView()
             case .flight(let id): FlightDetailView(flightID: id)
+            case .cocktails: CocktailsView()
+            case .cocktail(let id, let base): RecipeView(recipeID: id, baseExprID: base)
             }
         }
     }

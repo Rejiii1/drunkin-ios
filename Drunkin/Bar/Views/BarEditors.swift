@@ -11,8 +11,7 @@ struct PourSheet: View {
     @State private var rated = false
     @State private var rating = 7.0
     @State private var personID: String?
-    @State private var addingPerson = false
-    @State private var personName = ""
+    @State private var mixing: Recipe?
 
     var body: some View {
         NavigationStack {
@@ -35,6 +34,13 @@ struct PourSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { save() } }
+            }
+            .sheet(item: $mixing) { r in
+                if let entry {
+                    MixSheet(recipe: r, parts: Cocktails.parts(r, base: entry, n: 1, picks: [:], entries: bar.shelf.entries), servings: 1) {
+                        dismiss()
+                    }
+                }
             }
             .onAppear {
                 if let existing {
@@ -78,7 +84,13 @@ struct PourSheet: View {
                 }
             }
             if pour.style == "cocktail" {
-                TextField("Which cocktail?", text: $pour.cocktail)
+                if existing == nil, let entry, bottle.status != .empty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Make it from a recipe: every bottle in it comes down.").font(.caption).foregroundStyle(Theme.muted)
+                        RecipeQuickPick(entry: entry) { mixing = $0 }
+                    }
+                }
+                TextField("Or just name it", text: $pour.cocktail)
             }
         }
     }
@@ -105,26 +117,7 @@ struct PourSheet: View {
 
     private var whoSection: some View {
         Section {
-            WrapLayout(spacing: 8) {
-                PersonChip(name: "Me", on: personID == nil) { personID = nil }
-                ForEach(recentPeople) { p in
-                    PersonChip(name: p.name, on: personID == p.id) { personID = personID == p.id ? nil : p.id }
-                }
-                if !addingPerson {
-                    PersonChip(name: "+ Someone", on: false, muted: true) { addingPerson = true }
-                }
-            }
-            .padding(.vertical, 4)
-            if addingPerson {
-                HStack {
-                    TextField("Their name", text: $personName)
-                        .textInputAutocapitalization(.words)
-                        .submitLabel(.done)
-                        .onSubmit(addPerson)
-                    Button(personName.trimmingCharacters(in: .whitespaces).isEmpty ? "Cancel" : "Add", action: addPerson)
-                        .buttonStyle(.bordered).tint(Theme.amber)
-                }
-            }
+            WhoPicker(personID: $personID)
         } header: {
             Text("Who it's for")
         } footer: {
@@ -132,40 +125,23 @@ struct PourSheet: View {
         }
     }
 
+    /// This bottle as a shelf entry, poured from itself.
+    private var entry: ShelfEntry? {
+        guard var e = bar.shelf.entries.first(where: { $0.expr.id == expr.id }) else { return nil }
+        e.front = bottle
+        return e
+    }
+
     private func save() {
         var p = pour
         p.rating = rated ? rating : nil
         if p.style != "cocktail" { p.cocktail = "" }
-        if addingPerson { addPerson() }
         p.personID = personID
         if !p.away { p.place = "" }
         if existing == nil { bar.logPour(p) } else { bar.updatePour(p) }
         dismiss()
     }
 
-    /// People you've poured for, most recent first (as the web app's picker).
-    private var recentPeople: [PersonValue] {
-        var last: [String: Date] = [:]
-        for q in bar.data.pours { if let id = q.personID, q.pouredAt > (last[id] ?? .distantPast) { last[id] = q.pouredAt } }
-        return bar.data.people
-            .filter { !$0.hidden || $0.id == personID }
-            .sorted { a, b in
-                let ta: Date = last[a.id] ?? .distantPast
-                let tb: Date = last[b.id] ?? .distantPast
-                return ta != tb ? ta > tb : a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
-            }
-    }
-
-    /// A name used before comes back rather than doubling up.
-    private func addPerson() {
-        let name = personName.trimmingCharacters(in: .whitespaces)
-        if !name.isEmpty {
-            personID = bar.data.people.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.id
-                ?? bar.save(PersonValue(name: name))
-        }
-        personName = ""
-        addingPerson = false
-    }
 }
 
 struct PersonChip: View {
@@ -210,7 +186,8 @@ struct PourRow: View {
         let expr = bar.data.expression(bar.data.expressionID(of: pour))
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
-                if showName { Text(bar.data.fullName(expr)).font(.headline).foregroundStyle(Theme.cream) }
+                if showName { Text(isDrink ? drinkName : bar.data.fullName(expr)).font(.headline).foregroundStyle(Theme.cream) }
+                if isDrink && pour.mixID == nil { Text(mixLine(expr)).font(.caption).foregroundStyle(Theme.amber.opacity(0.85)).lineLimit(2) }
                 Text(subtitle).font(.caption).foregroundStyle(Theme.muted)
                 if !pour.notes.isEmpty { Text(pour.notes).font(.footnote).foregroundStyle(Theme.cream.opacity(0.85)) }
             }
@@ -226,10 +203,24 @@ struct PourRow: View {
 
     private var subtitle: String {
         var parts = [pour.pouredAt.formatted(date: .abbreviated, time: .shortened)]
-        parts.append(pour.style == "cocktail" && !pour.cocktail.isEmpty ? pour.cocktail : (Flavor.styles.first { $0.key == pour.style }?.label ?? pour.style))
+        if !(isDrink && showName) {
+            parts.append(isDrink ? drinkName : (Flavor.styles.first { $0.key == pour.style }?.label ?? pour.style))
+        }
         if let pid = pour.personID, let p = bar.data.people.first(where: { $0.id == pid }) { parts.append("for \(p.name)") }
         if !pour.place.isEmpty { parts.append("at \(pour.place)") }
         return parts.joined(separator: " · ")
+    }
+
+    private var isDrink: Bool { pour.style == "cocktail" && !pour.cocktail.isEmpty }
+    private var drinkName: String { Cocktails.name(of: pour.cocktail, custom: bar.customCocktails) }
+
+    /// What went in: this pour's bottle, then the rest of the drink.
+    private func mixLine(_ expr: ExpressionInfo?) -> String {
+        let rest = bar.mixParts(of: pour.id).compactMap { p in
+            bar.data.expression(bar.data.expressionID(of: p)).map { "\(Cocktails.ozText(p.oz)) \(bar.data.fullName($0))" }
+        }
+        let first = "\(Cocktails.ozText(pour.oz)) \(bar.data.fullName(expr))"
+        return ([first] + rest).joined(separator: " + ")
     }
 }
 

@@ -69,7 +69,7 @@ struct WebExport: Decodable {
     }
     struct Collection: Decodable { var id: String; var name: String; var blurb: String?; var items: [String]?; var showcase: Bool?; var companyId: String? }
     struct Blend: Decodable { var bottleId: Int; var expressionId: String; var ml: Double; var at: String? }
-    struct Settings: Decodable { var blantonsLetters: String? }
+    struct Settings: Decodable { var blantonsLetters: String?; var pantry: [String]? }
 
     var app: String?
     var companies: Lossy<Company>?
@@ -302,6 +302,10 @@ extension BarStore {
         }
 
         if let letters = x.settings?.blantonsLetters { setSettingQuietly("blantonsLetters", Derive.blantonsMask(letters)) }
+        if let pantry = x.settings?.pantry {
+            let known = Array(Set(pantry.filter { Cocktails.ingredientByID[$0] != nil }).sorted().prefix(200))
+            if let d = try? BarJSON.encoder.encode(known) { setSettingQuietly("pantry", String(decoding: d, as: UTF8.self)) }
+        }
         commit()
         return sum
     }

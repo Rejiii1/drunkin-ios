@@ -9,6 +9,7 @@ struct MoreTab: View {
             let cols = Collections.progress(bar.data)
             List {
                 Section {
+                    link(.cocktails, "Cocktails", "wineglass", "Recipes from your shelf and pantry")
                     link(.collections, "Collections", "medal", "\(cols.filter(\.done).count) of \(cols.count) complete · Blanton’s letters")
                     link(.insights, "Insights", "chart.bar", "House pour, ratings, flavor fingerprint")
                     link(.dead, "Dead Soldiers", "flag.checkered", "\(bar.shelf.deadSoldiers.count) finished")

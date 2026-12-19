@@ -14,6 +14,10 @@ final class BarStore {
 
     private(set) var data = BarData()
     private(set) var shelf = ShelfResult()
+    /// Pantry, your recipes and favorites, read once per reload.
+    private(set) var pantry: Set<String> = []
+    private(set) var customCocktails: [Recipe] = []
+    private(set) var favoriteCocktails: Set<String> = []
 
     init(persistence: BarPersistence) {
         self.persistence = persistence
@@ -78,6 +82,9 @@ final class BarStore {
         d.reindex()
         data = d
         shelf = Derive.shelf(d)
+        pantry = Set(jsonSetting("pantry", [String].self) ?? [])
+        customCocktails = jsonSetting("cocktails", [Recipe].self) ?? []
+        favoriteCocktails = Set(jsonSetting("cocktailFavorites", [String].self) ?? [])
     }
 
     private static func merge<T: Codable & Identifiable>(_ bundled: [T], _ edits: [BarCatalogEdit], kind: String) -> [T] where T.ID == String {
@@ -426,7 +433,7 @@ final class BarStore {
         let o = existing.first ?? insert(BarSetting.self)
         for extra in existing.dropFirst() { context.delete(extra) }
         o.key = key
-        o.json = String(value.prefix(20_000))
+        o.json = String(value.prefix(200_000))
         o.updatedAt = Date()
         commit()
     }
@@ -586,5 +593,107 @@ extension Optional where Wrapped == String {
     var nonEmpty: String? {
         guard let s = self, !s.isEmpty else { return nil }
         return s
+    }
+}
+
+// MARK: Cocktails
+
+extension BarStore {
+    func setPantry(_ ids: Set<String>) {
+        let known = ids.filter { Cocktails.ingredientByID[$0] != nil }.sorted()
+        setJSONSetting("pantry", Array(known.prefix(200)))
+    }
+
+    func togglePantry(_ id: String) {
+        var p = pantry
+        if p.contains(id) { p.remove(id) } else { p.insert(id) }
+        setPantry(p)
+    }
+
+    var allCocktails: [Recipe] { Cocktails.book.recipes + customCocktails }
+
+    func recipe(_ id: String) -> Recipe? {
+        Cocktails.recipeByID[id] ?? customCocktails.first { $0.id == id }
+    }
+
+    /// Saves a recipe of yours; returns its id (a new one gets a `my-` id).
+    @discardableResult
+    func saveCocktail(_ r: Recipe) -> String? {
+        var list = customCocktails
+        let others = Set(Cocktails.book.recipes.map(\.id) + list.filter { $0.id != r.id }.map(\.id))
+        guard let c = Cocktails.clean(r, taken: others) else { return nil }
+        if let i = list.firstIndex(where: { $0.id == r.id }) { list[i] = c } else { list.append(c) }
+        setJSONSetting("cocktails", Array(list.prefix(200)))
+        return c.id
+    }
+
+    func deleteCocktail(_ id: String) {
+        setJSONSetting("cocktails", customCocktails.filter { $0.id != id })
+        setJSONSetting("cocktailFavorites", favoriteCocktails.subtracting([id]).sorted())
+    }
+
+    func toggleFavorite(_ id: String) {
+        var f = favoriteCocktails
+        if f.contains(id) { f.remove(id) } else { f.insert(id) }
+        setJSONSetting("cocktailFavorites", f.sorted())
+    }
+
+    /// Makes a drink: every part comes out of its bottle (a sealed one is
+    /// opened), as one pour per bottle. The first is the drink you rate; the
+    /// rest point at it, so deleting it puts everything back. Returns the lead
+    /// pour's id and the bottles that ran dry.
+    @discardableResult
+    func mix(cocktail: String, parts: [(bottleID: String, oz: Double)], rating: Double?, notes: String,
+             personID: String?, at date: Date = Date()) -> (leadID: String, dry: [String])? {
+        let parts = parts.filter { $0.oz > 0 }.prefix(12)
+        guard !parts.isEmpty, !cocktail.isEmpty else { return nil }
+        var lead: String?
+        var levels: [String: Double] = [:]
+        for part in parts {
+            guard let bo = object(BarBottle.self, uuid: part.bottleID) else { continue }
+            var b = BarStore.value(bo)
+            guard b.status != .empty else { continue }
+            b.fill = max(0, BarStore.levelOf(b) - PourMath.ozToFill(part.oz, ml: b.sizeML))
+            b.status = .open
+            b.openedAt = b.openedAt ?? date
+            b.updatedAt = Date()
+            BarStore.apply(b.sanitized(), to: bo)
+            levels[b.id] = b.fill
+            var p = PourValue()
+            p.bottleID = b.id
+            p.expressionID = b.expressionID
+            p.pouredAt = date
+            p.oz = min(16, part.oz)
+            p.style = "cocktail"
+            p.cocktail = cocktail
+            p.personID = personID
+            if lead == nil {
+                p.rating = rating
+                p.notes = notes
+            } else {
+                p.mixID = lead
+            }
+            let v = p.sanitized()
+            BarStore.apply(v, to: insert(BarPour.self))
+            if lead == nil { lead = v.id }
+        }
+        guard let lead else { return nil }
+        commit()
+        return (lead, levels.filter { $0.value <= 0.01 }.map(\.key).sorted())
+    }
+
+    /// The other pours in a drink, for its log row.
+    func mixParts(of leadID: String) -> [PourValue] {
+        data.pours.filter { $0.mixID == leadID }
+    }
+
+    private func jsonSetting<T: Decodable>(_ key: String, _ type: T.Type) -> T? {
+        guard let s = setting(key) else { return nil }
+        return try? BarJSON.decoder.decode(T.self, from: Data(s.utf8))
+    }
+
+    private func setJSONSetting<T: Encodable>(_ key: String, _ value: T) {
+        guard let d = try? BarJSON.encoder.encode(value) else { return }
+        setSetting(key, String(decoding: d, as: UTF8.self))
     }
 }

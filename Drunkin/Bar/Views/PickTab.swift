@@ -39,6 +39,8 @@ struct PickTab: View {
                 } header: { Text("What should I pour?") }
                 .listRowBackground(Theme.card)
 
+                CocktailPickSection()
+
                 Section("In the mood for") {
                     MoodChips(items: Flavor.moods.map { ($0.key, "\($0.emoji) \($0.label)") }, selected: $moods)
                     ForEach(ranked.prefix(5)) { s in
