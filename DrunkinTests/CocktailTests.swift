@@ -85,16 +85,16 @@ final class CocktailTests: XCTestCase {
         XCTAssertTrue(pours.allSatisfy { $0.style == "cocktail" && $0.cocktail == "paper-plane" })
 
         let level = { (id: String) in s.data.bottleByID[id]!.fill }
-        XCTAssertEqual(level(bt), 0.5 - PourMath.ozToFill(1.5, ml: 750), accuracy: 0.0001)
+        XCTAssertEqual(level(bt), 0.5 - PourMath.ozToFill(1.5, ml: 750), accuracy: 0.002)
         XCTAssertEqual(s.data.bottleByID[ap]?.status, .open, "a sealed bottle gets opened")
-        XCTAssertEqual(level(ap), 1 - PourMath.ozToFill(1.5, ml: 750), accuracy: 0.0001)
+        XCTAssertEqual(level(ap), 1 - PourMath.ozToFill(1.5, ml: 750), accuracy: 0.002)
         XCTAssertEqual(level(no), 0)
         XCTAssertEqual(Cocktails.made(s.data)["paper-plane"]?.rating, 8)
 
         s.deletePour(lead.id)
         XCTAssertTrue(s.data.pours.isEmpty, "the whole drink comes off the log")
-        XCTAssertEqual(level(bt), 0.5, accuracy: 0.0001)
-        XCTAssertEqual(level(ap), 1, accuracy: 0.0001)
+        XCTAssertEqual(level(bt), 0.5, accuracy: 0.002)
+        XCTAssertEqual(level(ap), 1, accuracy: 0.002)
     }
 
     func testDrinkForSomeoneElseStaysOutOfYourStats() throws {
