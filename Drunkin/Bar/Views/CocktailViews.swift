@@ -27,7 +27,7 @@ struct CocktailsView: View {
     @State private var pantryOpen = false
 
     var body: some View {
-        let menu = Cocktails.menu(bar.shelf.entries, pantry: bar.pantry, recipes: bar.allCocktails)
+        let menu = Cocktails.menu(bar.shelf.entries, pantry: bar.pantry, recipes: bar.allCocktails, favorites: bar.favoriteCocktails)
         let filter = CocktailFilter(rawValue: filterRaw) ?? .ready
         let shown = visible(menu, filter: filter)
         List {
@@ -51,7 +51,23 @@ struct CocktailsView: View {
                         .font(.footnote).foregroundStyle(Theme.muted)
                 }
                 ForEach(shown) { m in
+                    let fav = bar.favoriteCocktails.contains(m.recipe.id)
                     NavigationLink(value: BarRoute.cocktail(m.recipe.id, nil)) { MenuRow(item: m) }
+                        .swipeActions(edge: .leading) {
+                            Button { bar.toggleFavorite(m.recipe.id) } label: {
+                                Label(fav ? "Unfavorite" : "Favorite", systemImage: fav ? "star.slash" : "star.fill")
+                            }
+                            .tint(Theme.amber)
+                        }
+                        .contextMenu {
+                            Button { bar.toggleFavorite(m.recipe.id) } label: {
+                                Label(fav ? "Remove from favorites" : "Add to favorites", systemImage: fav ? "star.slash" : "star")
+                            }
+                        }
+                }
+                if !shown.isEmpty && bar.favoriteCocktails.isEmpty {
+                    Text("Swipe right on a drink, or tap the star on its page, to make it a favorite. Favorites stay at the top.")
+                        .font(.caption).foregroundStyle(Theme.muted)
                 }
             }
             .listRowBackground(Theme.card)
@@ -77,7 +93,7 @@ struct CocktailsView: View {
         return menu.filter { m in
             if !family.isEmpty && m.recipe.family != family { return false }
             switch filter {
-            case .ready: if !m.ready { return false }
+            case .ready: if !m.ready && !bar.favoriteCocktails.contains(m.recipe.id) { return false }
             case .close: if m.ready || m.bottles.isEmpty || m.missing.count > 1 { return false }
             case .all: break
             case .favorites: if !bar.favoriteCocktails.contains(m.recipe.id) { return false }
@@ -775,7 +791,7 @@ struct PantryView: View {
 
     var body: some View {
         NavigationStack {
-            let menu = Cocktails.menu(bar.shelf.entries, pantry: bar.pantry, recipes: bar.allCocktails)
+            let menu = Cocktails.menu(bar.shelf.entries, pantry: bar.pantry, recipes: bar.allCocktails, favorites: bar.favoriteCocktails)
             List {
                 Section {
                     Text("Bottles on your shelf already count. Tick what else you keep around.")
@@ -1020,7 +1036,7 @@ struct CocktailsForBottle: View {
     @Environment(BarStore.self) private var bar
 
     var body: some View {
-        let list = Cocktails.recipes(for: entry, pantry: bar.pantry, entries: bar.shelf.entries, recipes: bar.allCocktails, limit: 5)
+        let list = Cocktails.recipes(for: entry, pantry: bar.pantry, entries: bar.shelf.entries, recipes: bar.allCocktails, favorites: bar.favoriteCocktails, limit: 5)
         if !list.isEmpty {
             Section {
                 ForEach(list, id: \.recipe.id) { x in
@@ -1048,7 +1064,7 @@ struct RecipeQuickPick: View {
     @Environment(BarStore.self) private var bar
 
     var body: some View {
-        let list = Cocktails.recipes(for: entry, pantry: bar.pantry, entries: bar.shelf.entries, recipes: bar.allCocktails, limit: 8)
+        let list = Cocktails.recipes(for: entry, pantry: bar.pantry, entries: bar.shelf.entries, recipes: bar.allCocktails, favorites: bar.favoriteCocktails, limit: 8)
             .filter(\.asBase)
         if !list.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
@@ -1067,7 +1083,7 @@ struct CocktailPickSection: View {
     @Environment(BarStore.self) private var bar
 
     var body: some View {
-        let menu = Cocktails.menu(bar.shelf.entries, pantry: bar.pantry, recipes: bar.allCocktails)
+        let menu = Cocktails.menu(bar.shelf.entries, pantry: bar.pantry, recipes: bar.allCocktails, favorites: bar.favoriteCocktails)
         Section("Or mix something") {
             if let t = Cocktails.tonight(menu) { TonightCard(item: t) }
             NavigationLink(value: BarRoute.cocktails) {

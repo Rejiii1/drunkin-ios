@@ -316,9 +316,9 @@ enum Cocktails {
 
     // MARK: The menu
 
-    /// Makeable drinks first, then those one ingredient away, ranked by how
-    /// well the best bottle suits them.
-    static func menu(_ entries: [ShelfEntry], pantry: Set<String>, recipes: [Recipe]) -> [MenuItem] {
+    /// Your favorites first, then makeable drinks, then those one ingredient
+    /// away, ranked by how well the best bottle suits them.
+    static func menu(_ entries: [ShelfEntry], pantry: Set<String>, recipes: [Recipe], favorites: Set<String> = []) -> [MenuItem] {
         let live = entries.filter(isLive)
         return recipes.map { r -> MenuItem in
             let b = bottles(for: r, live)
@@ -327,6 +327,8 @@ enum Cocktails {
             return MenuItem(recipe: r, bottles: b, missing: miss, uses: uses, ready: miss.isEmpty && !b.isEmpty)
         }
         .sorted { a, b in
+            let fa = favorites.contains(a.recipe.id), fb = favorites.contains(b.recipe.id)
+            if fa != fb { return fa }
             if a.ready != b.ready { return a.ready }
             if a.bottles.isEmpty != b.bottles.isEmpty { return !a.bottles.isEmpty }
             if a.missing.count != b.missing.count { return a.missing.count < b.missing.count }
@@ -337,7 +339,7 @@ enum Cocktails {
 
     /// Drinks this bottle is good in, best first: as the base, or as one of the
     /// other bottles in it (Aperol in a Paper Plane).
-    static func recipes(for entry: ShelfEntry, pantry: Set<String>, entries: [ShelfEntry], recipes: [Recipe], limit: Int = 6) -> [(recipe: Recipe, why: String, asBase: Bool, missing: [String])] {
+    static func recipes(for entry: ShelfEntry, pantry: Set<String>, entries: [ShelfEntry], recipes: [Recipe], favorites: Set<String> = [], limit: Int = 6) -> [(recipe: Recipe, why: String, asBase: Bool, missing: [String])] {
         guard isLive(entry) else { return [] }
         let live = entries.filter(isLive)
         var out: [(recipe: Recipe, why: String, asBase: Bool, missing: [String], score: Double)] = []
@@ -350,7 +352,9 @@ enum Cocktails {
             }
         }
         return out.sorted { a, b in
-            a.missing.isEmpty != b.missing.isEmpty ? a.missing.isEmpty : a.score > b.score
+            let fa = favorites.contains(a.recipe.id), fb = favorites.contains(b.recipe.id)
+            if fa != fb { return fa }
+            return a.missing.isEmpty != b.missing.isEmpty ? a.missing.isEmpty : a.score > b.score
         }
         .prefix(limit)
         .map { ($0.recipe, $0.why, $0.asBase, $0.missing) }
