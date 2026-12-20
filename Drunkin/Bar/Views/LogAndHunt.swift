@@ -212,6 +212,7 @@ struct FoundItSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var priceText = ""
     @State private var store = ""
+    @State private var batch: Batches.Pick?
 
     var body: some View {
         NavigationStack {
@@ -221,6 +222,11 @@ struct FoundItSheet: View {
                     TextField("Price paid", text: $priceText).keyboardType(.decimalPad)
                     TextField("Store", text: $store)
                 }
+                // hunting a whiskey released in batches: which one you found
+                if let b = Binding($batch) { BatchPickerSection(pick: b) }
+            }
+            .onAppear {
+                if batch == nil { batch = Batches.start(bar.data.expression(wish.expressionID), all: bar.data.expressions) }
             }
             .screen()
             .navigationTitle("Found it!")
@@ -229,12 +235,12 @@ struct FoundItSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("On the shelf") {
-                        bar.found(wish.id, price: ExpressionEditor.number(priceText), store: store)
+                        bar.found(wish.id, price: ExpressionEditor.number(priceText), store: store, batch: batch)
                         dismiss()
                     }
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents(batch == nil ? [.medium] : [.large])
     }
 }

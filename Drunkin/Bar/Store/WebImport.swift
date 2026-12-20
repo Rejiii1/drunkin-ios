@@ -41,13 +41,14 @@ struct WebExport: Decodable {
         var proof: Double?, age: Double?, mashBill: String?, distillery: String?, finish: String?
         var msrp: Double?, marketValue: Double?, tags: [String]?, shape: String?, label: Label?, cap: String?, liquid: String?
         var nose: String?, palate: String?, finishNotes: String?, blurb: String?, flavor: [Double]?, flavorSource: String?
-        var needsCheck: [String]?, batch: String?, sort: Int?
+        var needsCheck: [String]?, batch: String?, sort: Int?, line: String?
         var myNose: String?, myPalate: String?, myFinish: String?, myTake: String?, buyAgain: String?
     }
     struct Bottle: Decodable {
         var id: Int, expressionId: String, status: String?, fill: Double?, sizeMl: Int?
         var purchasedAt: String?, price: Double?, store: String?, openedAt: String?, killedAt: String?
         var pick: String?, barrel: String?, notes: String?, isDefault: Bool?
+        var batch: String?, proof: Double?, age: Double?
         var exit: String?, exitNote: String?, exitPrice: Double?, createdAt: String?, photo: String?
     }
     struct Pour: Decodable {
@@ -189,11 +190,13 @@ extension BarStore {
                 flavorSource: e.flavorSource, batch: e.batch.nonEmpty, needsCheck: e.needsCheck, cap: e.cap,
                 colors: e.label?.colors, series: e.label?.series, sort: e.sort, myNose: e.myNose.nonEmpty,
                 myPalate: e.myPalate.nonEmpty, myFinish: e.myFinish.nonEmpty, myTake: e.myTake.nonEmpty,
-                buyAgain: e.buyAgain.nonEmpty, label: e.label?.spec
+                buyAgain: e.buyAgain.nonEmpty, label: e.label?.spec, line: e.line.nonEmpty
             ).sanitized()
             if v.tags?.isEmpty == true { v.tags = nil }
             if v.needsCheck?.isEmpty == true { v.needsCheck = nil }
             guard !v.id.isEmpty else { continue }
+            // Exports from before batches had lines keep the catalog's.
+            if v.line == nil { v.line = bundledExprs[v.id]?.line }
             if let b = bundledExprs[v.id], ExpressionInfo.sameFacts(b.sanitized(), v) { continue }
             saveCatalogQuietly(v, kind: "expression"); sum.catalog += 1
         }
@@ -227,7 +230,8 @@ extension BarStore {
                 purchasedAt: WebDate.parse(b.purchasedAt), price: b.price, store: b.store ?? "",
                 openedAt: WebDate.parse(b.openedAt), killedAt: WebDate.parse(b.killedAt), pick: b.pick ?? "",
                 barrel: b.barrel ?? "", notes: b.notes ?? "", isDefault: b.isDefault ?? false, exit: b.exit ?? "",
-                exitNote: b.exitNote ?? "", exitPrice: b.exitPrice, createdAt: WebDate.parse(b.createdAt)
+                exitNote: b.exitNote ?? "", exitPrice: b.exitPrice, createdAt: WebDate.parse(b.createdAt),
+                batch: b.batch ?? "", proof: b.proof, age: b.age
             ).sanitized()
             v.updatedAt = Date()
             BarStore.apply(v, to: o)

@@ -24,7 +24,7 @@ const FIELDS = {
   expressions: {
     id: S, brand: S, name: S, type: S, proof: N, age: N, mashBill: S, distillery: S, finish: S,
     msrp: N, marketValue: N, tags: SA, shape: S, liquid: S, nose: S, palate: S, finishNotes: S,
-    blurb: S, flavor: NA, flavorSource: S, batch: S, needsCheck: SA, cap: S, label: LABEL,
+    blurb: S, flavor: NA, flavorSource: S, batch: S, needsCheck: SA, cap: S, label: LABEL, line: S,
   },
   collections: { id: S, name: S, blurb: S, showcase: B, company: S, items: SA },
 };

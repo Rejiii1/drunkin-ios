@@ -47,7 +47,9 @@ noreply email.
   All writes go through `BarStore`; everything goes through the `sanitized()` helpers in
   `BarSanitize.swift`. `Resources/Catalog.json` is the bundled catalog (facts and brand colors
   only), generated from the web repo's `seed/catalog.json` by `web-embed/catalog.mjs`; every
-  TestFlight build regenerates it, so edit the catalog in the web repo. No brand artwork or retailer images, ever.
+  TestFlight build regenerates it, so edit the catalog in the web repo.
+  Batches (`Bar/Logic/Batches.swift`, the web app's `shared/batches.js`): an expression's `line`
+  is its base's id; a bottle on a base carries its own `batch`, `proof`, `age`. No brand artwork or retailer images, ever.
 - No third-party dependencies, no network calls besides CloudKit, no analytics. If that ever changes, update
   `PrivacyInfo.xcprivacy`, `docs/privacy.html`, and the App Privacy answers.
 - `NSBonjourServices` must match `Wire.serviceType` (`drunkin-tst`).

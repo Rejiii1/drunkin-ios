@@ -93,6 +93,9 @@ struct ExpressionInfo: Codable, Identifiable, Hashable {
     var myTake: String?
     var buyAgain: String?
     var label: LabelSpec?
+    /// Released in batches (Logic/Batches.swift): the line's base expression id
+    /// (the base's own id on the base itself).
+    var line: String?
 
     var kind: SpiritKind { SpiritKind(rawValue: type) ?? .other }
     var tagSet: Set<String> { Set(tags ?? []) }

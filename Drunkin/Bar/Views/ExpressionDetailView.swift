@@ -32,6 +32,8 @@ struct ExpressionDetailView: View {
         }
         let current = live.first { $0.id == selected } ?? entry?.front ?? live.first
         let pours = bar.data.pours.filter { bar.data.expressionID(of: $0) == exprID }
+        // a store pick or an unlisted batch: its own batch, proof and age
+        let shown = Batches.withBottle(expr, current)
         return List {
             if NativeBottleView.isAvailable {
                 Section {
@@ -134,12 +136,12 @@ struct ExpressionDetailView: View {
 
             Section("Details") {
                 fact("Style", expr.kind.label)
-                fact("Proof", Flavor.proofLabel(expr.proof))
-                fact("Age", Flavor.ageLabel(expr.age))
+                fact("Proof", Flavor.proofLabel(shown.proof))
+                fact("Age", Flavor.ageLabel(shown.age))
                 if let v = expr.mashBill { fact("Mash bill", v) }
                 if let v = expr.distillery { fact("Distillery", v) }
                 if let v = expr.finish { fact("Finish", v) }
-                if let v = expr.batch { fact("Batch", v) }
+                if let v = shown.batch, !v.isEmpty { fact("Batch", Batches.name(v)) }
                 if let v = expr.msrp { fact("MSRP", v.formatted(.currency(code: "USD"))) }
                 if let tags = expr.tags, !tags.isEmpty { fact("Tags", tags.map(Flavor.tagLabel).joined(separator: ", ")) }
             }
@@ -296,7 +298,9 @@ struct ExpressionDetailView: View {
         if let d = b.purchasedAt { parts.append("bought \(d.formatted(date: .abbreviated, time: .omitted))") }
         if let p = b.price { parts.append(p.formatted(.currency(code: "USD"))) }
         if !b.store.isEmpty { parts.append(b.store) }
-        if !b.pick.isEmpty { parts.append("pick: \(b.pick)") }
+        if !b.batch.isEmpty { parts.append(Batches.name(b.batch)) }
+        if !b.pick.isEmpty { parts.append("pick: \(b.pick)" + (b.barrel.isEmpty ? "" : " · barrel \(b.barrel)")) }
+        if let p = b.proof { parts.append("\(Flavor.proofLabel(p)) proof") }
         return parts.joined(separator: " · ")
     }
 

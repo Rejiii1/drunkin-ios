@@ -232,6 +232,7 @@ struct BottleEditor: View {
     @State private var priceText = ""
     @State private var hasPurchase = false
     @State private var purchased = Date()
+    @State private var batch: Batches.Pick?
 
     static let sizes = [50, 200, 375, 500, 700, 750, 1000, 1140, 1750]
 
@@ -252,6 +253,7 @@ struct BottleEditor: View {
                     TextField("Price paid", text: $priceText).keyboardType(.decimalPad)
                     TextField("Store", text: $bottle.store)
                 }
+                if let b = Binding($batch) { BatchPickerSection(pick: b) }
                 Section("Pick and barrel") {
                     TextField("Store pick (e.g. a club or shop)", text: $bottle.pick)
                     TextField("Barrel or batch number", text: $bottle.barrel)
@@ -273,6 +275,7 @@ struct BottleEditor: View {
                         if b.status == .open && b.openedAt == nil { b.openedAt = Date() }
                         if b.status == .empty && b.killedAt == nil { b.killedAt = Date() }
                         if !Self.sizes.contains(b.sizeML) { b.sizeML = 750 }
+                        Batches.apply(batch, to: &b, all: bar.data.expressions)
                         bar.save(b)
                         dismiss()
                     }
@@ -283,6 +286,9 @@ struct BottleEditor: View {
                 hasPurchase = bottle.purchasedAt != nil
                 purchased = bottle.purchasedAt ?? Date()
                 if !Self.sizes.contains(bottle.sizeML) { bottle.sizeML = 750 }
+                if batch == nil {
+                    batch = Batches.start(bar.data.expressionByID[bottle.expressionID], bottle: bottle, all: bar.data.expressions)
+                }
             }
         }
     }
