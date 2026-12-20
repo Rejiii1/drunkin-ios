@@ -1,7 +1,13 @@
 import SwiftUI
 
 struct ExpressionDetailView: View {
-    let exprID: String
+    private let startID: String
+    /// A bottle edited onto another batch takes the page with it.
+    @State private var movedTo: String?
+    private var exprID: String { movedTo ?? startID }
+
+    init(exprID: String) { startID = exprID }
+
     @Environment(BarStore.self) private var bar
     @State private var selected: String?
     @State private var fill: Double = 1
@@ -141,7 +147,10 @@ struct ExpressionDetailView: View {
                 if let v = expr.mashBill { fact("Mash bill", v) }
                 if let v = expr.distillery { fact("Distillery", v) }
                 if let v = expr.finish { fact("Finish", v) }
-                if let v = shown.batch, !v.isEmpty { fact("Batch", Batches.name(v)) }
+                if let v = shown.batch, !v.isEmpty {
+                    let n = Batches.name(v)
+                    n.hasPrefix("Cask ") ? fact("Cask", v) : fact("Batch", n)
+                }
                 if let v = expr.msrp { fact("MSRP", v.formatted(.currency(code: "USD"))) }
                 if let tags = expr.tags, !tags.isEmpty { fact("Tags", tags.map(Flavor.tagLabel).joined(separator: ", ")) }
             }
@@ -175,7 +184,7 @@ struct ExpressionDetailView: View {
         .sheet(isPresented: $editingExpr) { ExpressionEditor(expr: expr) }
         .sheet(item: $refilling) { b in RefillSheet(target: b) }
         .sheet(item: $blending) { b in RefillSheet(target: b, blend: true) }
-        .sheet(item: $editingBottle) { b in BottleEditor(bottle: b) }
+        .sheet(item: $editingBottle) { b in BottleEditor(bottle: b) { movedTo = $0 } }
         .confirmationDialog("Moved on", isPresented: $exiting, titleVisibility: .visible) {
             ForEach(Flavor.exits, id: \.key) { x in
                 Button(x.label) {

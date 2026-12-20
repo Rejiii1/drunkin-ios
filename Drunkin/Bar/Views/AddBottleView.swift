@@ -78,11 +78,13 @@ struct NewBottleSheet: View {
     @State private var priceText = ""
     @State private var count = 1
     @State private var batch: Batches.Pick?
+    @State private var figures = BottleFigures()
 
     /// The whiskey this bottle will be: the batch picked, else the base with the bottle's own figures.
     private var shown: ExpressionInfo {
         var b = bottle
         b.expressionID = expr.id
+        figures.apply(to: &b, expr: expr)
         Batches.apply(batch, to: &b, all: bar.data.expressions)
         return Batches.withBottle(bar.data.expressionByID[b.expressionID] ?? expr, b)
     }
@@ -97,10 +99,12 @@ struct NewBottleSheet: View {
                         VStack(alignment: .leading) {
                             Eyebrow(bar.data.brand(of: shown)?.name ?? "")
                             Text(shown.name).font(.display(.title3))
-                            if batch != nil {
-                                Text(shown.proof.map { "\(Flavor.proofLabel($0)) proof" }
-                                     ?? "\(Batches.proofRange(Batches.of(bar.data.expressions, base: batch?.base ?? ""))) proof")
-                                    .font(.caption).foregroundStyle(Theme.muted)
+                            let batchText = shown.batch.flatMap { b in
+                                b.isEmpty || Batches.code(shown.name).contains(Batches.code(b)) ? nil : Batches.name(b)
+                            }
+                            let facts = [batchText ?? "", Batches.figures(shown)].filter { !$0.isEmpty }
+                            if !facts.isEmpty {
+                                Text(facts.joined(separator: " · ")).font(.caption).foregroundStyle(Theme.muted)
                             }
                         }
                     }
@@ -124,10 +128,14 @@ struct NewBottleSheet: View {
                     Stepper("How many: \(count)", value: $count, in: 1...12)
                 }
                 Section("Purchase (optional)") {
-                    TextField("Price paid", text: $priceText).keyboardType(.decimalPad)
-                    TextField("Store", text: $bottle.store)
-                    TextField("Store pick", text: $bottle.pick)
+                    LabeledContent("Price paid") {
+                        TextField("$", text: $priceText).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                    }
+                    LabeledContent("Store") {
+                        TextField("Where you bought it", text: $bottle.store).multilineTextAlignment(.trailing)
+                    }
                 }
+                BottleOwnSection(expr: expr, bottle: $bottle, figures: $figures, title: "This bottle (optional)")
             }
             .screen()
             .onAppear {
@@ -144,6 +152,7 @@ struct NewBottleSheet: View {
                             var b = bottle
                             b.id = UUID().uuidString
                             b.expressionID = expr.id
+                            figures.apply(to: &b, expr: expr)
                             Batches.apply(batch, to: &b, all: bar.data.expressions)
                             b.price = ExpressionEditor.number(priceText)
                             b.purchasedAt = Date()

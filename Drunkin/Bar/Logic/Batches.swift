@@ -24,9 +24,13 @@ enum Batches {
         return code
     }
 
-    /// Newest first.
+    /// Newest first. A code in a different style from the line's (Elijah Craig's old
+    /// H-40 among the A/B/C codes) goes last rather than first.
     static func newestFirst(_ a: String?, _ b: String?) -> Bool {
-        key(code(b)).compare(key(code(a)), options: .numeric) == .orderedAscending
+        let ka = key(code(a)), kb = key(code(b))
+        let da = ka.first?.isNumber ?? false, db = kb.first?.isNumber ?? false
+        if da != db { return da }
+        return kb.compare(ka, options: .numeric) == .orderedAscending
     }
 
     static func isBase(_ e: ExpressionInfo?) -> Bool { e?.line != nil && e?.line == e?.id }
@@ -49,11 +53,14 @@ enum Batches {
         return x
     }
 
-    /// "2025" → "2025 release", "26C" → "Batch 26C".
+    /// "2025" → "2025 release", "26C" → "Batch 26C", a cask number "1172" → "Cask 1172".
     static func name(_ batch: String) -> String {
         let t = batch.trimmingCharacters(in: .whitespaces)
-        if t.count == 4, t.allSatisfy(\.isNumber), t.hasPrefix("19") || t.hasPrefix("20") { return "\(t) release" }
-        if t.lowercased().hasPrefix("batch") { return t }
+        let digits = !t.isEmpty && t.allSatisfy(\.isNumber)
+        if digits, t.count == 4, t.hasPrefix("19") || t.hasPrefix("20") { return "\(t) release" }
+        let lower = t.lowercased()
+        if lower.hasPrefix("batch") || lower.hasPrefix("cask") { return t }
+        if digits, t.count >= 3 { return "Cask \(t)" }
         return "Batch \(t)"
     }
 
@@ -62,6 +69,26 @@ enum Batches {
         let pick = [b?.pick ?? "", (b?.barrel).map { $0.isEmpty ? "" : "barrel \($0)" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         let batch = (b?.batch).flatMap { $0.isEmpty ? nil : $0 } ?? e?.batch ?? ""
         return [batch.isEmpty ? "" : name(batch), pick].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// A batch as the picker lists it: its own name where it has one ("The Eleventh
+    /// Hour (Cask 1172)", "Barry's Batch (2025-01)", "Batch 26C"), else its batch
+    /// ("2025 release", "Batch C925").
+    static func label(_ e: ExpressionInfo, base: ExpressionInfo?) -> String {
+        let batch = e.batch ?? ""
+        var rest = e.name
+        if let b = base?.name, !b.isEmpty, rest.lowercased().hasPrefix(b.lowercased()) { rest = String(rest.dropFirst(b.count)) }
+        rest = rest.trimmingCharacters(in: CharacterSet(charactersIn: " ·-–,"))
+        if rest.isEmpty || batch.isEmpty { return batch.isEmpty ? e.name : name(batch) }
+        if code(rest) == code(batch) { return name(batch) }
+        if code(rest).contains(code(batch)) { return rest }
+        return "\(rest) · \(name(batch))"
+    }
+
+    /// Proof and age, for under a batch's name: "126.6 proof · 10 yr".
+    static func figures(_ e: ExpressionInfo) -> String {
+        [e.proof.map { "\(Flavor.proofLabel($0)) proof" }, e.age.map { Flavor.ageLabel($0) }]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 
     /// Proof range of some batches: "124.4" or "118.2–132.1".
@@ -82,7 +109,7 @@ enum Batches {
     /// The batch picker's state, for a whiskey released in batches.
     struct Pick: Hashable {
         var base: String
-        var choice: Choice?
+        var choice: Choice = .pick
         var batch = ""
         var proof = ""
         var age = ""
@@ -97,7 +124,7 @@ enum Batches {
         if let b = bottle {
             p.batch = b.batch
             p.proof = b.proof.map { Flavor.proofLabel($0) } ?? ""
-            p.age = b.age.map { $0.formatted(.number.precision(.fractionLength(0...1))) } ?? ""
+            p.age = b.age.map { $0.formatted(.number.grouping(.never)) } ?? ""
         }
         if e.id != base {
             p.choice = .batch(e.id)
@@ -106,7 +133,7 @@ enum Batches {
         } else {
             let batches = of(all, base: base)
             let words = search.split(separator: " ").map { code(String($0)) }.filter { $0.count > 1 }
-            p.choice = (batches.first { words.contains(code($0.batch)) } ?? batches.first).map { .batch($0.id) }
+            p.choice = (batches.first { words.contains(code($0.batch)) } ?? batches.first).map { .batch($0.id) } ?? .pick
         }
         return p
     }
@@ -116,9 +143,9 @@ enum Batches {
         guard let p else { return }
         let num: (String) -> Double? = { Double($0.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)) }
         switch p.choice {
-        case .batch(let id)?:
+        case .batch(let id):
             b.expressionID = id; b.batch = ""; b.proof = nil; b.age = nil
-        case .other?:
+        case .other:
             let typed = code(p.batch)
             if !typed.isEmpty, let hit = of(all, base: p.base).first(where: { code($0.batch) == typed }) {
                 b.expressionID = hit.id; b.batch = ""
@@ -126,7 +153,7 @@ enum Batches {
                 b.expressionID = p.base; b.batch = p.batch.trimmingCharacters(in: .whitespaces)
             }
             b.proof = num(p.proof); b.age = num(p.age)
-        case .pick?, nil:
+        case .pick:
             b.expressionID = p.base; b.batch = ""; b.proof = num(p.proof); b.age = num(p.age)
         }
     }

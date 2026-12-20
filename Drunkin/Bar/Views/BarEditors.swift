@@ -227,12 +227,15 @@ struct PourRow: View {
 /// Purchase details of one physical bottle.
 struct BottleEditor: View {
     @State var bottle: BottleValue
+    /// Called with the whiskey the bottle ended up on, when saving moved it (another batch).
+    var onMoved: ((String) -> Void)?
     @Environment(BarStore.self) private var bar
     @Environment(\.dismiss) private var dismiss
     @State private var priceText = ""
     @State private var hasPurchase = false
     @State private var purchased = Date()
     @State private var batch: Batches.Pick?
+    @State private var figures = BottleFigures()
 
     static let sizes = [50, 200, 375, 500, 700, 750, 1000, 1140, 1750]
 
@@ -254,10 +257,7 @@ struct BottleEditor: View {
                     TextField("Store", text: $bottle.store)
                 }
                 if let b = Binding($batch) { BatchPickerSection(pick: b) }
-                Section("Pick and barrel") {
-                    TextField("Store pick (e.g. a club or shop)", text: $bottle.pick)
-                    TextField("Barrel or batch number", text: $bottle.barrel)
-                }
+                BottleOwnSection(expr: bar.data.expressionByID[bottle.expressionID], bottle: $bottle, figures: $figures)
                 Section("Notes") {
                     TextField("Notes", text: $bottle.notes, axis: .vertical).lineLimit(2...6)
                 }
@@ -275,8 +275,11 @@ struct BottleEditor: View {
                         if b.status == .open && b.openedAt == nil { b.openedAt = Date() }
                         if b.status == .empty && b.killedAt == nil { b.killedAt = Date() }
                         if !Self.sizes.contains(b.sizeML) { b.sizeML = 750 }
+                        figures.apply(to: &b, expr: bar.data.expressionByID[b.expressionID])
                         Batches.apply(batch, to: &b, all: bar.data.expressions)
+                        let from = bottle.expressionID
                         bar.save(b)
+                        if let now = bar.data.bottleByID[b.id]?.expressionID, now != from { onMoved?(now) }
                         dismiss()
                     }
                 }
@@ -288,6 +291,7 @@ struct BottleEditor: View {
                 if !Self.sizes.contains(bottle.sizeML) { bottle.sizeML = 750 }
                 if batch == nil {
                     batch = Batches.start(bar.data.expressionByID[bottle.expressionID], bottle: bottle, all: bar.data.expressions)
+                    figures = BottleFigures(bottle)
                 }
             }
         }
