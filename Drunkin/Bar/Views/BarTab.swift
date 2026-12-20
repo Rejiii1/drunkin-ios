@@ -127,6 +127,9 @@ struct BarTab: View {
     @State private var nativeFailed = false
 
     private var show3D: Bool { mode == "3d" && BarScene.isAvailable && sceneError == nil && !bar.shelf.entries.isEmpty }
+    /// The native 3D bar tells the launch splash itself when it has drawn;
+    /// every other way of showing the bar is ready as soon as it appears.
+    private var buildsNative: Bool { show3D && NativeBackBarView.isAvailable && !nativeFailed }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -159,6 +162,10 @@ struct BarTab: View {
                 }
                 .barDestinations()
                 .sheet(item: $pourFor) { e in PourSheet(bottle: e.front, expr: e.expr) }
+        }
+        .onAppear { if !buildsNative { LaunchGate.shared.barReady = true } }
+        .onChange(of: buildsNative) { _, native in
+            if !native { LaunchGate.shared.barReady = true }
         }
     }
 

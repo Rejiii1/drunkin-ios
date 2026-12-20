@@ -31,6 +31,10 @@ final class BatchesTests: XCTestCase {
         XCTAssertTrue(labels("george-t-stagg").contains("2025 release"))
         XCTAssertTrue(labels("elijah-craig-barrel-proof").contains("Batch C925"))
         XCTAssertTrue(labels("the-reveries-rare-release-rye").contains { $0.contains("Eleventh Hour") })
+        XCTAssertEqual(labels("the-reveries-raven").first, "Batch VI")
+        XCTAssertTrue(labels("the-reveries-murder-of-crows").contains("No. 21 (Cask in Point, Pour tu Madre)"))
+        XCTAssertTrue(labels("the-reveries-the-deep").contains("Tide 1"))
+        XCTAssertTrue(labels("the-reveries-dread").contains("Batch SVI-1 (Small Victories Imports)"))
         for base in Set(all.compactMap(\.line)) {
             let l = labels(base)
             XCTAssertEqual(Set(l).count, l.count, "\(base) lists two batches the same: \(l)")
@@ -134,6 +138,13 @@ final class BatchesTests: XCTestCase {
         s.updateBottle(cid) { $0.batch = "26C" }
         XCTAssertEqual(s.data.bottleByID[cid]?.expressionID, "stagg-26c")
         XCTAssertEqual(s.data.pours.first { $0.id == p }?.expressionID, "stagg-26c")
+    }
+
+    func testEveryFormerBatchIsInTheCatalog() {
+        let all = Catalog.bundled.expressions
+        for (base, former) in Batches.formerBatch {
+            XCTAssertNotNil(Batches.of(all, base: base).first { Batches.code($0.batch) == Batches.code(former.batch) }, base)
+        }
     }
 
     func testStaggBoughtBeforeLinesWas25B() {

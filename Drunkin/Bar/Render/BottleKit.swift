@@ -192,14 +192,52 @@ enum BottleKit {
         let key = "\(file)@\(maxPixels ?? 0)"
         if let t = artCache[key] { return t }
         guard let url = root?.appendingPathComponent("art").appendingPathComponent(file),
-              let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let img = maxPixels.map({ CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                                                                 kCGImageSourceThumbnailMaxPixelSize: $0] as CFDictionary) }) ?? CGImageSourceCreateImageAtIndex(src, 0, nil),
+              let (img, alpha) = decode(url, maxPixels: maxPixels),
               let tex = try? TextureResource.generate(from: img, options: .init(semantic: .color)) else { return nil }
-        let mask = TextureMask.alpha(of: img).flatMap { try? TextureResource.generate(from: $0, options: .init(semantic: .raw)) }
+        let mask = alpha.flatMap { try? TextureResource.generate(from: $0, options: .init(semantic: .raw)) }
         let out = (tex, mask)
         artCache[key] = out
         return out
+    }
+
+    /// Reads a label image and its transparency mask. Pure CPU work, safe off
+    /// the main thread.
+    private static func decode(_ url: URL, maxPixels: Int?) -> (CGImage, CGImage?)? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let img = maxPixels.map({ CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                                                                 kCGImageSourceThumbnailMaxPixelSize: $0] as CFDictionary) }) ?? CGImageSourceCreateImageAtIndex(src, 0, nil)
+        else { return nil }
+        return (img, TextureMask.alpha(of: img))
+    }
+
+    /// Gets the shelf's label art ready before the bar is built: images are
+    /// decoded in parallel off the main thread and handed to the GPU without
+    /// blocking it, so building the bottles only picks textures out of the
+    /// cache. Without this, a full bar froze the app for a couple of seconds
+    /// at launch.
+    @MainActor static func prepare(_ files: Set<String>, maxPixels: Int) async {
+        guard let dir = root?.appendingPathComponent("art") else { return }
+        let todo = files.filter { artCache["\($0)@\(maxPixels)"] == nil }
+        guard !todo.isEmpty else { return }
+        let decoded = await withTaskGroup(of: (String, CGImage, CGImage?)?.self) { group in
+            for file in todo {
+                group.addTask {
+                    decode(dir.appendingPathComponent(file), maxPixels: maxPixels).map { (file, $0.0, $0.1) }
+                }
+            }
+            var out: [(String, CGImage, CGImage?)] = []
+            for await item in group { if let item { out.append(item) } }
+            return out
+        }
+        for (file, img, alpha) in decoded {
+            guard !Task.isCancelled else { return }
+            let key = "\(file)@\(maxPixels)"
+            guard artCache[key] == nil,
+                  let tex = try? await TextureResource(image: img, options: .init(semantic: .color)) else { continue }
+            var mask: TextureResource?
+            if let alpha { mask = try? await TextureResource(image: alpha, options: .init(semantic: .raw)) }
+            artCache[key] = (tex, mask)
+        }
     }
 
     /// Frees cached GPU resources (memory warnings).

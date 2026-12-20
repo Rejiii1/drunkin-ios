@@ -150,7 +150,10 @@ struct NativeBackBarView: UIViewRepresentable {
                         return
                     }
                     guard !Task.isCancelled else { return }
-                    self?.apply(scene)
+                    let files = Set(scene.placed.flatMap { BottleEntity.artFiles(exprID: $0.exprId, batch: $0.batch) })
+                    await BottleKit.prepare(files, maxPixels: 512)
+                    guard !Task.isCancelled else { return }
+                    await self?.apply(scene)
                 }
             } else if let s = roomScene {
                 placeBottles(s)
@@ -162,13 +165,22 @@ struct NativeBackBarView: UIViewRepresentable {
             frame()
         }
 
-        private func apply(_ s: RoomScene) {
+        private func apply(_ s: RoomScene) async {
             let layoutChanged = roomScene.map { $0.width != s.width || $0.secs != s.secs || $0.meshes.count != s.meshes.count } ?? true
             if layoutChanged {
                 room?.removeFromParent()
                 let r = RoomBuilder.build(s)
                 anchor.addChild(r)
                 room = r
+            }
+            if !shownOnce {
+                // The first build fills the shelf a slice at a time, a frame
+                // apart, so the app never locks up while it does (the splash
+                // stays up until it's done).
+                while !placeBottles(s, budget: 0.008) {
+                    try? await Task.sleep(for: .milliseconds(1))
+                    guard !Task.isCancelled else { return }
+                }
             }
             roomScene = s
             parent.onEvent(.chips(s.secs.map { BarChip(key: $0.key, label: $0.key == "bunker" ? "Bunker" : $0.key == "dead" ? "Dead" : $0.label) }))
@@ -184,6 +196,7 @@ struct NativeBackBarView: UIViewRepresentable {
         /// keeps a fresh picture of it for next time.
         private func revealAndRemember() {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+                LaunchGate.shared.barReady = true
                 guard let self, let cover = self.cover else { return }
                 self.cover = nil
                 UIView.animate(withDuration: 0.25, animations: { cover.alpha = 0 }, completion: { _ in cover.removeFromSuperview() })
@@ -200,9 +213,14 @@ struct NativeBackBarView: UIViewRepresentable {
 
         /// Bottles are native and keyed by what they look like, so a pour
         /// rebuilds one bottle, not the wall.
-        private func placeBottles(_ s: RoomScene) {
+        /// With a `budget` (seconds), stops after that long and returns false;
+        /// calling again picks up where it left off.
+        @discardableResult
+        private func placeBottles(_ s: RoomScene, budget: CFTimeInterval? = nil) -> Bool {
+            let start = CACurrentMediaTime()
             var seen = Set<String>()
             for p in s.placed {
+                if let budget, CACurrentMediaTime() - start > budget { return false }
                 seen.insert(p.id)
                 let b = p.bottleId.flatMap { parent.data.bottleByID[$0] }
                 let key = "\(p.exprId)|\(p.batch ?? "")|\(b?.status.rawValue ?? "")|\(Int(((b?.fill ?? 1) * 50).rounded()))|\(p.dead)"
@@ -229,6 +247,7 @@ struct NativeBackBarView: UIViewRepresentable {
                 b.entity.removeFromParent()
                 bottles[id] = nil
             }
+            return true
         }
 
         private static var discTexture: TextureResource?

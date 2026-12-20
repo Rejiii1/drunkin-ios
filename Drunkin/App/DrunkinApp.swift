@@ -25,6 +25,7 @@ struct RootView: View {
     @State private var importError: String?
     @State private var bar = BarStore.shared
     @State private var splash = true
+    @State private var gate = LaunchGate.shared
     @Environment(\.scenePhase) private var phase
 
     enum AppTab: Hashable { case bar, pick, log, hunt, more }
@@ -55,20 +56,23 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .bottom) { ToastView(path: $path, tab: $tab) }
-        // The launch screen's logo stays up while the bar loads, and goes back
-        // up when the app leaves, so coming back shows it rather than a stale
-        // snapshot of the last screen.
+        // The launch screen's logo stays up until the bar is built and live,
+        // and goes back up when the app leaves, so coming back shows it rather
+        // than a stale snapshot of the last screen.
         .overlay {
             if splash {
                 SplashView().transition(.opacity).zIndex(1)
             }
         }
-        .task { await liftSplash() }
+        .task { await holdSplash() }
+        .onChange(of: gate.barReady) { _, ready in
+            if ready { liftSplash() }
+        }
         .onChange(of: phase) { _, p in
             if p == .background {
                 splash = true
             } else if p == .active && splash {
-                Task { await liftSplash() }
+                Task { await holdSplash() }
             }
         }
         .onChange(of: model.openRequest) { _, id in
@@ -100,12 +104,31 @@ struct RootView: View {
 }
 
 extension RootView {
-    /// Lets the first frames of the bar draw underneath, then fades out.
-    fileprivate func liftSplash() async {
+    /// Lifts the splash once the bar is ready (`gate.barReady` lifts it the
+    /// moment it turns true), straight away when there's no bar to wait for,
+    /// and after a few seconds at most, so a slow build never strands it.
+    fileprivate func holdSplash() async {
         await Task.yield()
-        try? await Task.sleep(for: .milliseconds(550))
-        withAnimation(.easeOut(duration: 0.35)) { splash = false }
+        if gate.barReady || !model.ageConfirmed {
+            liftSplash()
+            return
+        }
+        try? await Task.sleep(for: .seconds(6))
+        liftSplash()
     }
+
+    fileprivate func liftSplash() {
+        guard splash else { return }
+        withAnimation(.easeOut(duration: 0.3)) { splash = false }
+    }
+}
+
+/// What the launch splash waits for: the Bar tab says when it's ready to be
+/// seen (the 3D bar once its first build has drawn, anything else at once).
+@MainActor @Observable
+final class LaunchGate {
+    static let shared = LaunchGate()
+    var barReady = false
 }
 
 /// The launch screen, held: the logo centered on the app's background.
