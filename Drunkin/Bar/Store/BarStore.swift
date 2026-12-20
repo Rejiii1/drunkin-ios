@@ -191,10 +191,6 @@ final class BarStore {
         placeBatches()
     }
 
-    /// Bottles bought before batches had lines, on a base that was itself one batch
-    /// then (Stagg was 25B), were that batch.
-    static let linesArrived = Date(timeIntervalSince1970: 1_797_764_400) // 2026-12-20 11:00 UTC
-
     /// A bottle on a line's base whose batch (or a pick that is a batch code: "26C")
     /// the catalog knows goes on that batch's expression, its pours with it
     /// (Logic/Batches.swift). Runs at launch and after every bottle save, so a batch
@@ -202,9 +198,11 @@ final class BarStore {
     func placeBatches() {
         var changed = false
         for o in fetch(BarBottle.self) {
+            // Bottles bought before their base had a line, when the base was
+            // itself one batch (Stagg was 25B), were that batch.
             guard let e = o.expressionID, let former = Batches.formerBatch[e], (o.batch ?? "").isEmpty,
-                  (o.createdAt ?? .distantPast) < BarStore.linesArrived else { continue }
-            o.batch = former
+                  (o.createdAt ?? .distantPast) < former.until else { continue }
+            o.batch = former.batch
             changed = true
         }
         if changed { commit() }

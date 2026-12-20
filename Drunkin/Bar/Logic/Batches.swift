@@ -181,6 +181,17 @@ enum Batches {
         return out
     }
 
-    /// Bases that were one batch before their line existed: their bottles were that batch.
-    static let formerBatch = ["stagg": "25B", "elijah-craig-barrel-proof": "H-40"]
+    /// Bases that were one batch before their line existed: a bottle added
+    /// before the line arrived (`until`) was that batch.
+    static let formerBatch: [String: (batch: String, until: Date)] = {
+        let staggLines = Date(timeIntervalSince1970: 1_797_764_400) // 2026-12-20 11:00 UTC
+        let reveriesLines = Date(timeIntervalSince1970: 1_797_796_800) // 2026-12-20 20:00 UTC
+        return [
+            "stagg": ("25B", staggLines),
+            "elijah-craig-barrel-proof": ("H-40", staggLines),
+            "the-reveries-raven": ("VI", reveriesLines),
+            "the-reveries-the-deep": ("2", reveriesLines),
+            "the-reveries-dread": ("1", reveriesLines),
+        ]
+    }()
 }

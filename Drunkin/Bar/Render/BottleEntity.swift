@@ -134,6 +134,17 @@ enum BottleEntity {
     // MARK: Build
 
     /// A bottle entity, or nil when the bundle has no art for this whiskey.
+    /// The art files a shelf bottle draws (label, band, tag, cap), for
+    /// `BottleKit.prepare`.
+    static func artFiles(exprID: String, batch: String?) -> [String] {
+        guard var art = BottleKit.manifest?.expressions[exprID] else { return [] }
+        if let batch, let b = art.batches?[batch] {
+            art.label = b.label ?? art.label
+            art.band = b.band ?? art.band
+        }
+        return [art.label, art.band, art.tagKind == nil ? nil : art.tag, art.cap].compactMap { $0 }
+    }
+
     static func make(exprID: String, bottle: BottleValue?, batch: String? = nil, dim: Bool = false, detail: Bool = false) -> Entity? {
         guard let man = BottleKit.manifest, var art = man.expressions[exprID], let s = BottleKit.shape(art.shape) else { return nil }
         if let batch, let b = art.batches?[batch] {
