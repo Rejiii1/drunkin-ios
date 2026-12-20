@@ -1,0 +1,3 @@
+# Commits whose author name or message trips the private-term scan but are already on main
+# and can't be rewritten. One full SHA per line, then a note.
+e6b1795c7990ad14db7edc97c39bae8af41eb93b squash merge of #13 (GitHub used the profile name as author)
