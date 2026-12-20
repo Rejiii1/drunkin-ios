@@ -122,11 +122,14 @@ jobs:
         with:
           node-version: 22
 
-      - name: Build the 3D bar and bottle kit
+      - name: Build the 3D bar, bottle kit and catalog
         if: ${{ env.HAS_WEB_TOKEN == 'true' }}
         run: |
           cd web-src && npm ci --no-audit --no-fund --ignore-scripts && cd ..
           bash web-embed/build.sh web-src BarScene BottleKit
+          # New bottles from the web app's nightly job only show up in the app
+          # if their catalog entries ship too, not just their art.
+          node web-embed/catalog.mjs web-src Drunkin/Resources/Catalog.json
           rm -rf web-src
 
       - name: Generate project

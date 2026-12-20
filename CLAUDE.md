@@ -22,7 +22,8 @@ noreply email.
 - Swift 5 language mode, minimal concurrency checking. `AppModel`, `HostService`,
   `GuestService` are `@MainActor`; Multipeer delegate methods are `nonisolated` and hop to main
   with `DispatchQueue.main.async { MainActor.assumeIsolated { … } }` (keeps message order).
-- Release: `.github/workflows/release.yml` (manual) → TestFlight. See docs/RELEASING.md.
+- Release: `.github/workflows/release.yml` (manual, plus nightly when the web repo or this repo
+  changed) → TestFlight. See docs/RELEASING.md.
 
 ## Invariants
 
@@ -45,7 +46,8 @@ noreply email.
   also update `schema/cloudkit.ckdb` and `BarTests.testModelMatchesCloudKitSchemaFile`.
   All writes go through `BarStore`; everything goes through the `sanitized()` helpers in
   `BarSanitize.swift`. `Resources/Catalog.json` is the bundled catalog (facts and brand colors
-  only). No brand artwork or retailer images, ever.
+  only), generated from the web repo's `seed/catalog.json` by `web-embed/catalog.mjs`; every
+  TestFlight build regenerates it, so edit the catalog in the web repo. No brand artwork or retailer images, ever.
 - No third-party dependencies, no network calls besides CloudKit, no analytics. If that ever changes, update
   `PrivacyInfo.xcprivacy`, `docs/privacy.html`, and the App Privacy answers.
 - `NSBonjourServices` must match `Wire.serviceType` (`drunkin-tst`).
