@@ -8,52 +8,137 @@ struct BatchPickerSection: View {
     @Binding var pick: Batches.Pick
     @Environment(BarStore.self) private var bar
 
+    /// A store pick or an unlisted batch: the bottle's own proof and age.
+    private var ownFigures: Bool {
+        if case .batch = pick.choice { return false }
+        return true
+    }
+
     var body: some View {
+        let base = bar.data.expressionByID[pick.base]
         let batches = Batches.of(bar.data.expressions, base: pick.base)
         Section {
             Picker("Batch", selection: $pick.choice) {
-                Text("Which one?").tag(Batches.Choice?.none)
                 ForEach(batches) { e in
-                    Text(label(e)).tag(Batches.Choice?.some(.batch(e.id)))
+                    Text([Batches.label(e, base: base), e.proof.map { Flavor.proofLabel($0) } ?? ""]
+                        .filter { !$0.isEmpty }.joined(separator: " · "))
+                        .tag(Batches.Choice.batch(e.id))
                 }
-                Text("Store pick / single barrel").tag(Batches.Choice?.some(.pick))
-                Text("Other batch…").tag(Batches.Choice?.some(.other))
+                Divider()
+                Text("Store pick or single barrel").tag(Batches.Choice.pick)
+                Text("A batch not listed").tag(Batches.Choice.other)
             }
-            .pickerStyle(.navigationLink)
-            if case .batch(let id)? = pick.choice, let e = bar.data.expressionByID[id] {
-                let facts = [e.proof.map { "\(Flavor.proofLabel($0)) proof" }, e.age.map { "\($0.formatted()) years" }, e.blurb]
-                    .compactMap { $0 }.filter { !$0.isEmpty }
-                if !facts.isEmpty { Text(facts.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.muted) }
+            .pickerStyle(.menu)
+            .tint(Theme.amber)
+            if case .batch(let id) = pick.choice, let e = bar.data.expressionByID[id], let blurb = e.blurb, !blurb.isEmpty {
+                Text(blurb).font(.footnote).foregroundStyle(Theme.muted)
             }
             if pick.choice == .other {
-                TextField("Batch (e.g. 26G)", text: $pick.batch).textInputAutocapitalization(.characters)
+                LabeledContent("Batch") {
+                    TextField("e.g. 26G", text: $pick.batch)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        .multilineTextAlignment(.trailing)
+                }
             }
-            if pick.choice == .pick || pick.choice == .other {
-                TextField(batches.first?.proof.map { "Proof (e.g. \(Flavor.proofLabel($0)))" } ?? "Proof", text: $pick.proof)
-                    .keyboardType(.decimalPad)
-                TextField("Age in years", text: $pick.age).keyboardType(.decimalPad)
+            if ownFigures {
+                LabeledContent("Proof") {
+                    TextField(batches.first?.proof.map { Flavor.proofLabel($0) } ?? "Proof", text: $pick.proof)
+                        .keyboardType(.decimalPad)
+                        .multilineTextAlignment(.trailing)
+                }
+                LabeledContent("Age") {
+                    TextField("Years", text: $pick.age)
+                        .keyboardType(.decimalPad)
+                        .multilineTextAlignment(.trailing)
+                }
             }
         } header: {
             Text("Batch")
         } footer: {
             switch pick.choice {
-            case .pick?: Text("Name the pick and the barrel below, with the store.")
-            case .other?:
+            case .pick:
+                Text("Name the pick and its barrel under This bottle.")
+            case .other:
                 let typed = Batches.code(pick.batch)
                 if !typed.isEmpty, let hit = batches.first(where: { Batches.code($0.batch) == typed }) {
-                    Text("\(Batches.name(hit.batch ?? "")) is in the catalog: it fills in from there.")
+                    Text("\(Batches.label(hit, base: base)) is listed: the bottle goes on it.")
                 } else {
-                    Text("Not in the catalog yet. If it gets added, this bottle moves to it.")
+                    Text("If this batch is added to the catalog later, the bottle moves to it.")
                 }
-            default: EmptyView()
+            case .batch(let id):
+                if let e = bar.data.expressionByID[id] { Text(Batches.figures(e)) }
             }
         }
     }
+}
 
-    private func label(_ e: ExpressionInfo) -> String {
-        var s = Batches.name(e.batch ?? e.name)
-        if let p = e.proof { s += " · \(Flavor.proofLabel(p))" }
-        if let a = e.age { s += " · \(a.formatted()) yr" }
-        return s
+/// One bottle's own details: the store pick and barrel, and, for a whiskey that
+/// isn't released as a catalog line, the bottle's own batch or cask, proof and age
+/// (a single barrel's cask number and proof, The Reveries' single barrels). Blank
+/// figures fall back to the catalog's, shown as placeholders. Use inside a Form.
+struct BottleOwnSection: View {
+    let expr: ExpressionInfo?
+    @Binding var bottle: BottleValue
+    @Binding var figures: BottleFigures
+    var title = "This bottle"
+
+    var body: some View {
+        Section {
+            LabeledContent("Store pick") {
+                TextField("Club or shop", text: $bottle.pick).multilineTextAlignment(.trailing)
+            }
+            LabeledContent("Barrel") {
+                TextField("Barrel number", text: $bottle.barrel).multilineTextAlignment(.trailing)
+            }
+            if expr?.line == nil {
+                LabeledContent("Batch or cask") {
+                    TextField(expr?.batch ?? "Optional", text: $figures.batch)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        .multilineTextAlignment(.trailing)
+                }
+                LabeledContent("Proof") {
+                    TextField(expr?.proof.map { Flavor.proofLabel($0) } ?? "Proof", text: $figures.proof)
+                        .keyboardType(.decimalPad)
+                        .multilineTextAlignment(.trailing)
+                }
+                LabeledContent("Age") {
+                    TextField(expr?.age.map { $0.formatted() } ?? "Years", text: $figures.age)
+                        .keyboardType(.decimalPad)
+                        .multilineTextAlignment(.trailing)
+                }
+            }
+        } header: {
+            Text(title)
+        } footer: {
+            if expr?.line == nil {
+                Text("Leave batch, proof and age blank to use the catalog's.")
+            }
+        }
+    }
+}
+
+/// A bottle's own batch, proof and age as typed (text, so a half-typed "12." survives).
+struct BottleFigures: Hashable {
+    var batch = ""
+    var proof = ""
+    var age = ""
+
+    init() {}
+
+    init(_ b: BottleValue) {
+        batch = b.batch
+        proof = b.proof.map { Flavor.proofLabel($0) } ?? ""
+        age = b.age.map { $0.formatted(.number.grouping(.never)) } ?? ""
+    }
+
+    /// Onto a bottle of a whiskey that isn't a catalog line (a line's batch picker sets these).
+    func apply(to b: inout BottleValue, expr: ExpressionInfo?) {
+        guard expr?.line == nil else { return }
+        let num: (String) -> Double? = { Double($0.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)) }
+        b.batch = batch.trimmingCharacters(in: .whitespaces)
+        b.proof = num(proof)
+        b.age = num(age)
     }
 }

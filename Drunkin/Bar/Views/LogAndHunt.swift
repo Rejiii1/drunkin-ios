@@ -156,7 +156,9 @@ struct WishEditor: View {
                         TextField("Search the catalog", text: $search)
                         let q = search.lowercased()
                         if q.count >= 2 {
-                            ForEach(bar.data.expressions.filter { bar.data.fullName($0).lowercased().contains(q) }.prefix(8)) { e in
+                            // A whiskey released in batches comes before its batches, so "stagg" finds Stagg itself.
+                            let hits = bar.data.expressions.filter { bar.data.fullName($0).lowercased().contains(q) }
+                            ForEach((hits.filter(Batches.isListed) + hits.filter { !Batches.isListed($0) }).prefix(8)) { e in
                                 Button(bar.data.fullName(e)) { wish.expressionID = e.id; search = "" }
                             }
                         }

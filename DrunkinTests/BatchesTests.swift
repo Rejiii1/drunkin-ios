@@ -15,6 +15,44 @@ final class BatchesTests: XCTestCase {
         XCTAssertEqual(order(["2024", "2026", "2025"]), ["2026", "2025", "2024"])
         XCTAssertEqual(Batches.name("2025"), "2025 release")
         XCTAssertEqual(Batches.name("26C"), "Batch 26C")
+        XCTAssertEqual(Batches.name("1172"), "Cask 1172")
+        XCTAssertEqual(Batches.name("12"), "Batch 12")
+        // an old code in another style goes last, not first
+        XCTAssertEqual(order(["A126", "H-40", "C925"]), ["A126", "C925", "H-40"])
+    }
+
+    func testThePickerListsEachBatchByAName() {
+        let all = Catalog.bundled.expressions
+        func labels(_ base: String) -> [String] {
+            let b = all.first { $0.id == base }
+            return Batches.of(all, base: base).map { Batches.label($0, base: b) }
+        }
+        XCTAssertTrue(labels("stagg").contains("Batch 26C"))
+        XCTAssertTrue(labels("george-t-stagg").contains("2025 release"))
+        XCTAssertTrue(labels("elijah-craig-barrel-proof").contains("Batch C925"))
+        XCTAssertTrue(labels("the-reveries-rare-release-rye").contains { $0.contains("Eleventh Hour") })
+        for base in Set(all.compactMap(\.line)) {
+            let l = labels(base)
+            XCTAssertEqual(Set(l).count, l.count, "\(base) lists two batches the same: \(l)")
+            XCTAssertFalse(l.contains(""), base)
+        }
+    }
+
+    func testABottleOfAnyWhiskeyCanCarryItsOwnCaskAndProof() {
+        let single = ExpressionInfo(id: "sb", brand: "x", name: "Single Barrel", proof: 110, batch: "7")
+        var b = BottleValue(expressionID: "sb")
+        var f = BottleFigures()
+        f.batch = " 1423 "; f.proof = "118,4"; f.age = ""
+        f.apply(to: &b, expr: single)
+        XCTAssertEqual(b.batch, "1423")
+        XCTAssertEqual(b.proof, 118.4)
+        XCTAssertNil(b.age)
+        XCTAssertEqual(Batches.withBottle(single, b).proof, 118.4)
+        // a line's bottle takes its figures from the batch picker instead
+        var c = BottleValue(expressionID: "stagg")
+        f.apply(to: &c, expr: ExpressionInfo(id: "stagg", brand: "stagg", name: "Stagg", line: "stagg"))
+        XCTAssertEqual(c.batch, "")
+        XCTAssertNil(c.proof)
     }
 
     func testABottlesOwnFiguresWin() {
