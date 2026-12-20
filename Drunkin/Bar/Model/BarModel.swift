@@ -43,6 +43,9 @@ final class BarBottle: NSManagedObject {
     @NSManaged var photo: Data?
     @NSManaged var createdAt: Date?
     @NSManaged var updatedAt: Date?
+    @NSManaged var batch: String?
+    @NSManaged var proof: NSNumber?
+    @NSManaged var age: NSNumber?
 }
 
 /// One tasting-log entry: a pour from a bottle, with an optional rating and notes.
@@ -151,6 +154,7 @@ enum BarModel {
                 dbl("fill", 1), int("sizeML", 750), d("purchasedAt"), dbl("price"), s("store"), d("openedAt"),
                 d("killedAt"), s("pick"), s("barrel"), s("notes"), bool("isDefault"), s("exitKind"), s("exitNote"),
                 dbl("exitPrice"), attr("photo", .binaryDataAttributeType, external: true), d("createdAt"), d("updatedAt"),
+                s("batch"), attr("proof", .doubleAttributeType), attr("age", .doubleAttributeType),
             ]),
             entity("BarPour", BarPour.self, [
                 uuid(), int("legacyID"), s("bottleID"), s("expressionID"), d("pouredAt"), dbl("oz", 1.5),

@@ -12,8 +12,13 @@ struct AddBottleView: View {
 
     var body: some View {
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
-        let results = bar.data.expressions.filter { e in
-            q.isEmpty || bar.data.fullName(e).lowercased().contains(q) || (e.distillery ?? "").lowercased().contains(q)
+        // A whiskey released in batches is one row (its base); its batch is picked on the next step.
+        let lines = Dictionary(grouping: bar.data.expressions.filter { $0.line != nil && $0.line != $0.id }, by: { $0.line ?? "" })
+        let results = bar.data.expressions.filter(Batches.isListed).filter { e in
+            guard !q.isEmpty else { return true }
+            let batches = (lines[e.id] ?? []).map { "\($0.name) \($0.batch ?? "") \(Batches.code($0.batch))" }.joined(separator: " ")
+            let hay = "\(bar.data.fullName(e)) \(e.distillery ?? "") \(batches)".lowercased()
+            return q.split(separator: " ").allSatisfy { hay.contains($0) }
         }
         .sorted { bar.data.fullName($0).localizedCaseInsensitiveCompare(bar.data.fullName($1)) == .orderedAscending }
         List {
@@ -29,10 +34,15 @@ struct AddBottleView: View {
                                 .frame(width: 24)
                             VStack(alignment: .leading) {
                                 Text(bar.data.fullName(e)).foregroundStyle(Theme.cream)
-                                Text("\(e.kind.label) · \(Flavor.proofLabel(e.proof)) proof").font(.caption).foregroundStyle(Theme.muted)
+                                if let batches = lines[e.id] {
+                                    Text("\(e.kind.label) · \(batches.count) batches · \(Batches.proofRange(batches)) proof").font(.caption).foregroundStyle(Theme.muted)
+                                } else {
+                                    Text("\(e.kind.label) · \(Flavor.proofLabel(e.proof)) proof").font(.caption).foregroundStyle(Theme.muted)
+                                }
                             }
                             Spacer()
-                            let have = bar.data.bottles.filter { $0.expressionID == e.id && $0.status != .empty }.count
+                            let ids = Set([e.id] + (lines[e.id] ?? []).map(\.id))
+                            let have = bar.data.bottles.filter { ids.contains($0.expressionID) && $0.status != .empty }.count
                             if have > 0 { Chip(text: "have \(have)", color: Theme.moss) }
                         }
                     }
@@ -48,7 +58,7 @@ struct AddBottleView: View {
         // Leave the add screen once the sheet has gone, not while it is still
         // closing (that left the search keyboard hanging over the bar).
         .sheet(item: $chosen, onDismiss: { if added { added = false; Keyboard.hide(); dismiss() } }) { e in
-            NewBottleSheet(expr: e) { added = true }
+            NewBottleSheet(expr: e, search: search) { added = true }
         }
         .sheet(isPresented: $creating) {
             ExpressionEditor(expr: ExpressionInfo(id: "", brand: "", name: "")) { e in
@@ -60,25 +70,42 @@ struct AddBottleView: View {
 
 struct NewBottleSheet: View {
     let expr: ExpressionInfo
+    var search = ""
     var onDone: () -> Void
     @Environment(BarStore.self) private var bar
     @Environment(\.dismiss) private var dismiss
     @State private var bottle = BottleValue()
     @State private var priceText = ""
     @State private var count = 1
+    @State private var batch: Batches.Pick?
+
+    /// The whiskey this bottle will be: the batch picked, else the base with the bottle's own figures.
+    private var shown: ExpressionInfo {
+        var b = bottle
+        b.expressionID = expr.id
+        Batches.apply(batch, to: &b, all: bar.data.expressions)
+        return Batches.withBottle(bar.data.expressionByID[b.expressionID] ?? expr, b)
+    }
 
     var body: some View {
+        let shown = self.shown
         NavigationStack {
             Form {
                 Section {
                     HStack(spacing: 14) {
-                        BottleThumb(expr: expr, brand: bar.data.brand(of: expr), bottle: bottle, height: 120)
+                        BottleThumb(expr: shown, brand: bar.data.brand(of: shown), bottle: bottle, height: 120)
                         VStack(alignment: .leading) {
-                            Eyebrow(bar.data.brand(of: expr)?.name ?? "")
-                            Text(expr.name).font(.display(.title3))
+                            Eyebrow(bar.data.brand(of: shown)?.name ?? "")
+                            Text(shown.name).font(.display(.title3))
+                            if batch != nil {
+                                Text(shown.proof.map { "\(Flavor.proofLabel($0)) proof" }
+                                     ?? "\(Batches.proofRange(Batches.of(bar.data.expressions, base: batch?.base ?? ""))) proof")
+                                    .font(.caption).foregroundStyle(Theme.muted)
+                            }
                         }
                     }
                 }
+                if let b = Binding($batch) { BatchPickerSection(pick: b) }
                 Section {
                     Picker("Status", selection: $bottle.status) {
                         Text("Sealed").tag(BottleState.sealed)
@@ -103,6 +130,9 @@ struct NewBottleSheet: View {
                 }
             }
             .screen()
+            .onAppear {
+                if batch == nil { batch = Batches.start(expr, all: bar.data.expressions, search: search) }
+            }
             .navigationTitle("New bottle")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -114,6 +144,7 @@ struct NewBottleSheet: View {
                             var b = bottle
                             b.id = UUID().uuidString
                             b.expressionID = expr.id
+                            Batches.apply(batch, to: &b, all: bar.data.expressions)
                             b.price = ExpressionEditor.number(priceText)
                             b.purchasedAt = Date()
                             if i > 0 { b.status = .sealed; b.fill = 1 }

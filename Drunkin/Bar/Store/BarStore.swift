@@ -22,6 +22,7 @@ final class BarStore {
     init(persistence: BarPersistence) {
         self.persistence = persistence
         reload()
+        placeBatches()
         observer = NotificationCenter.default.addObserver(
             forName: .NSManagedObjectContextObjectsDidChange, object: persistence.context, queue: .main
         ) { [weak self] _ in
@@ -64,8 +65,10 @@ final class BarStore {
             return b
         }
         d.expressions = BarStore.merge(catalog.expressions, edits, kind: "expression").map { e in
-            guard e.label == nil, let base = bundledExprDesign[e.id] else { return e }
             var e = e
+            // Edits saved before batches had lines keep the catalog's line.
+            if e.line == nil { e.line = bundledExprDesign[e.id]?.line }
+            guard e.label == nil, let base = bundledExprDesign[e.id] else { return e }
             e.label = base.label
             if e.shape == nil { e.shape = base.shape }
             if e.cap == nil { e.cap = base.cap }
@@ -172,6 +175,7 @@ final class BarStore {
         BarStore.apply(v, to: o)
         if v.isDefault { clearOtherDefaults(of: v) }
         commit()
+        placeBatches()
         return v.id
     }
 
@@ -183,6 +187,39 @@ final class BarStore {
         v.updatedAt = Date()
         BarStore.apply(v, to: o)
         if v.isDefault { clearOtherDefaults(of: v) }
+        commit()
+        placeBatches()
+    }
+
+    /// Bottles bought before batches had lines, on a base that was itself one batch
+    /// then (Stagg was 25B), were that batch.
+    static let linesArrived = Date(timeIntervalSince1970: 1_797_764_400) // 2026-12-20 11:00 UTC
+
+    /// A bottle on a line's base whose batch (or a pick that is a batch code: "26C")
+    /// the catalog knows goes on that batch's expression, its pours with it
+    /// (Logic/Batches.swift). Runs at launch and after every bottle save, so a batch
+    /// entered by hand finds its place once the catalog adds it.
+    func placeBatches() {
+        var changed = false
+        for o in fetch(BarBottle.self) {
+            guard let e = o.expressionID, let former = Batches.formerBatch[e], (o.batch ?? "").isEmpty,
+                  (o.createdAt ?? .distantPast) < BarStore.linesArrived else { continue }
+            o.batch = former
+            changed = true
+        }
+        if changed { commit() }
+        let moves = Batches.placements(data.expressions, data.bottles)
+        guard !moves.isEmpty else { return }
+        let pours = fetch(BarPour.self)
+        for m in moves {
+            guard let o = object(BarBottle.self, uuid: m.bottle) else { continue }
+            o.expressionID = m.to
+            o.batch = ""
+            if m.byPick { o.pick = "" }
+            o.isDefault = false
+            o.updatedAt = Date()
+            for p in pours where p.bottleID == m.bottle { p.expressionID = m.to }
+        }
         commit()
     }
 
@@ -347,7 +384,7 @@ final class BarStore {
     /// "Found it!": the wish becomes a sealed bottle on the shelf. A wish with
     /// no catalog expression gets a new one from its name and brand.
     @discardableResult
-    func found(_ wishID: String, price: Double?, store: String) -> String? {
+    func found(_ wishID: String, price: Double?, store: String, batch: Batches.Pick? = nil) -> String? {
         guard let w = data.wishes.first(where: { $0.id == wishID }) else { return nil }
         var exprID = w.expressionID ?? ""
         if data.expressionByID[exprID] == nil {
@@ -359,6 +396,8 @@ final class BarStore {
         b.purchasedAt = Date()
         b.price = price
         b.store = store
+        // a whiskey released in batches: the batch you found
+        Batches.apply(batch, to: &b, all: data.expressions)
         let id = save(b)
         updateWish(wishID) { $0.foundAt = Date() }
         return id
@@ -466,7 +505,7 @@ final class BarStore {
             store: o.store ?? "", openedAt: o.openedAt, killedAt: o.killedAt, pick: o.pick ?? "", barrel: o.barrel ?? "",
             notes: o.notes ?? "", isDefault: o.isDefault, exit: o.exitKind ?? "", exitNote: o.exitNote ?? "",
             exitPrice: o.exitPrice > 0 ? o.exitPrice : nil, createdAt: o.createdAt, updatedAt: o.updatedAt,
-            hasPhoto: o.photo != nil
+            hasPhoto: o.photo != nil, batch: o.batch ?? "", proof: o.proof?.doubleValue, age: o.age?.doubleValue
         )
     }
 
@@ -491,6 +530,9 @@ final class BarStore {
         o.exitPrice = v.exitPrice ?? 0
         o.createdAt = v.createdAt
         o.updatedAt = v.updatedAt
+        o.batch = v.batch
+        o.proof = v.proof.map { NSNumber(value: $0) }
+        o.age = v.age.map { NSNumber(value: $0) }
     }
 
     static func value(_ o: BarPour) -> PourValue {

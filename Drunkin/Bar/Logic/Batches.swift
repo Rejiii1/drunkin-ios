@@ -1,0 +1,159 @@
+import Foundation
+
+// Whiskeys released in batches (Stagg, the Antique Collection, Booker's, Elijah Craig
+// Barrel Proof, Four Roses LE Small Batch, The Reveries Rare Release Rye…), as the web
+// app's shared/batches.js. A line is one whiskey you add once: its base expression
+// (`line` = its own id, no batch) and one expression per known batch (`line` = the
+// base's id), each with its own proof, age, notes and label. A bottle goes on its
+// batch's expression; a store pick, or a batch the catalog doesn't know yet, goes on
+// the base with its own batch, proof and age.
+enum Batches {
+    /// "26 F", "Batch 26F", "25-B" → "26F" / "25B".
+    static func code(_ s: String?) -> String {
+        var t = (s ?? "").uppercased().trimmingCharacters(in: .whitespaces)
+        if t.hasPrefix("BATCH") { t = String(t.dropFirst(5)) }
+        return String(t.unicodeScalars.filter { CharacterSet(charactersIn: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ").contains($0) }.map(Character.init))
+    }
+
+    /// Sort key: Elijah Craig's A/B/C + month + year codes (C925) sort by year, then letter.
+    private static func key(_ code: String) -> String {
+        let c = Array(code)
+        if (4...5).contains(c.count), "ABC".contains(c[0]), c.dropFirst().allSatisfy(\.isNumber) {
+            return String(c.suffix(2)) + String(c[0])
+        }
+        return code
+    }
+
+    /// Newest first.
+    static func newestFirst(_ a: String?, _ b: String?) -> Bool {
+        key(code(b)).compare(key(code(a)), options: .numeric) == .orderedAscending
+    }
+
+    static func isBase(_ e: ExpressionInfo?) -> Bool { e?.line != nil && e?.line == e?.id }
+
+    /// Not a batch of some line: the whiskeys you'd pick from a list.
+    static func isListed(_ e: ExpressionInfo) -> Bool { e.line == nil || e.line == e.id }
+
+    /// The batches of a line, newest first.
+    static func of(_ expressions: [ExpressionInfo], base: String) -> [ExpressionInfo] {
+        expressions.filter { $0.line == base && $0.id != base }.sorted { newestFirst($0.batch, $1.batch) }
+    }
+
+    /// A bottle's own batch, proof and age (a store pick, an unlisted batch) over its whiskey's.
+    static func withBottle(_ e: ExpressionInfo, _ b: BottleValue?) -> ExpressionInfo {
+        guard let b, !b.batch.isEmpty || b.proof != nil || b.age != nil else { return e }
+        var x = e
+        if !b.batch.isEmpty { x.batch = b.batch }
+        if let p = b.proof { x.proof = p }
+        if let a = b.age { x.age = a }
+        return x
+    }
+
+    /// "2025" → "2025 release", "26C" → "Batch 26C".
+    static func name(_ batch: String) -> String {
+        let t = batch.trimmingCharacters(in: .whitespaces)
+        if t.count == 4, t.allSatisfy(\.isNumber), t.hasPrefix("19") || t.hasPrefix("20") { return "\(t) release" }
+        if t.lowercased().hasPrefix("batch") { return t }
+        return "Batch \(t)"
+    }
+
+    /// What a bottle is, in a few words: "Batch 26C", "Nestor pick · barrel 82".
+    static func bottleText(_ e: ExpressionInfo?, _ b: BottleValue?) -> String {
+        let pick = [b?.pick ?? "", (b?.barrel).map { $0.isEmpty ? "" : "barrel \($0)" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        let batch = (b?.batch).flatMap { $0.isEmpty ? nil : $0 } ?? e?.batch ?? ""
+        return [batch.isEmpty ? "" : name(batch), pick].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// Proof range of some batches: "124.4" or "118.2–132.1".
+    static func proofRange(_ xs: [ExpressionInfo]) -> String {
+        let v = xs.compactMap(\.proof)
+        guard let lo = v.min(), let hi = v.max() else { return "" }
+        return lo == hi ? Flavor.proofLabel(lo) : "\(Flavor.proofLabel(lo))–\(Flavor.proofLabel(hi))"
+    }
+
+    // MARK: Picking a batch
+
+    enum Choice: Hashable {
+        case batch(String)  // a known batch's expression id
+        case pick           // a store pick / single barrel, on the base
+        case other          // a batch the catalog doesn't know (yet)
+    }
+
+    /// The batch picker's state, for a whiskey released in batches.
+    struct Pick: Hashable {
+        var base: String
+        var choice: Choice?
+        var batch = ""
+        var proof = ""
+        var age = ""
+    }
+
+    /// The picker's starting value for a bottle, or for a whiskey picked in Add
+    /// (a batch picked straight from search starts on that batch; the base on the
+    /// batch the search named, a word like "26c", else the newest).
+    static func start(_ e: ExpressionInfo?, bottle: BottleValue? = nil, all: [ExpressionInfo], search: String = "") -> Pick? {
+        guard let e, let base = e.line else { return nil }
+        var p = Pick(base: base)
+        if let b = bottle {
+            p.batch = b.batch
+            p.proof = b.proof.map { Flavor.proofLabel($0) } ?? ""
+            p.age = b.age.map { $0.formatted(.number.precision(.fractionLength(0...1))) } ?? ""
+        }
+        if e.id != base {
+            p.choice = .batch(e.id)
+        } else if let b = bottle {
+            p.choice = b.batch.isEmpty ? .pick : .other
+        } else {
+            let batches = of(all, base: base)
+            let words = search.split(separator: " ").map { code(String($0)) }.filter { $0.count > 1 }
+            p.choice = (batches.first { words.contains(code($0.batch)) } ?? batches.first).map { .batch($0.id) }
+        }
+        return p
+    }
+
+    /// Which expression the bottle goes on, and its own figures.
+    static func apply(_ p: Pick?, to b: inout BottleValue, all: [ExpressionInfo]) {
+        guard let p else { return }
+        let num: (String) -> Double? = { Double($0.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)) }
+        switch p.choice {
+        case .batch(let id)?:
+            b.expressionID = id; b.batch = ""; b.proof = nil; b.age = nil
+        case .other?:
+            let typed = code(p.batch)
+            if !typed.isEmpty, let hit = of(all, base: p.base).first(where: { code($0.batch) == typed }) {
+                b.expressionID = hit.id; b.batch = ""
+            } else {
+                b.expressionID = p.base; b.batch = p.batch.trimmingCharacters(in: .whitespaces)
+            }
+            b.proof = num(p.proof); b.age = num(p.age)
+        case .pick?, nil:
+            b.expressionID = p.base; b.batch = ""; b.proof = num(p.proof); b.age = num(p.age)
+        }
+    }
+
+    // MARK: Placing bottles
+
+    /// Bottles on a line's base whose batch (or a pick that is a batch code: "26C")
+    /// the catalog knows go on that batch's expression. Returns (bottle id, new
+    /// expression id, whether the pick was the batch).
+    static func placements(_ expressions: [ExpressionInfo], _ bottles: [BottleValue]) -> [(bottle: String, to: String, byPick: Bool)] {
+        var known: [String: [String: String]] = [:]
+        for e in expressions {
+            guard let line = e.line, e.id != line else { continue }
+            let c = code(e.batch)
+            guard !c.isEmpty else { continue }
+            known[line, default: [:]][c] = e.id
+        }
+        guard !known.isEmpty else { return [] }
+        var out: [(bottle: String, to: String, byPick: Bool)] = []
+        for b in bottles {
+            guard let batches = known[b.expressionID] else { continue }
+            if !code(b.pick).isEmpty, let to = batches[code(b.pick)] { out.append((bottle: b.id, to: to, byPick: true)) }
+            else if !code(b.batch).isEmpty, let to = batches[code(b.batch)] { out.append((bottle: b.id, to: to, byPick: false)) }
+        }
+        return out
+    }
+
+    /// Bases that were one batch before their line existed: their bottles were that batch.
+    static let formerBatch = ["stagg": "25B", "elijah-craig-barrel-proof": "H-40"]
+}

@@ -49,12 +49,13 @@ enum BarScene {
                  "tags": e.tags ?? [], "shape": e.shape ?? "classic", "label": label(e.label, colors: e.colors),
                  "cap": opt(e.cap), "liquid": opt(e.liquid), "nose": e.nose ?? "", "palate": e.palate ?? "",
                  "finishNotes": e.finishNotes ?? "", "blurb": e.blurb ?? "", "flavor": e.flavorValues, "batch": e.batch ?? "",
-                 "sort": opt(e.sort)] as [String: Any]
+                 "sort": opt(e.sort), "line": opt(e.line)] as [String: Any]
             },
             "bottles": d.bottles.map { b in
                 ["id": b.id, "expressionId": b.expressionID, "status": b.status.rawValue, "fill": b.fill, "sizeMl": b.sizeML,
                  "isDefault": b.isDefault, "openedAt": date(b.openedAt), "killedAt": date(b.killedAt), "exit": b.exit,
                  "purchasedAt": date(b.purchasedAt), "pick": b.pick, "barrel": b.barrel, "createdAt": date(b.createdAt),
+                 "batch": b.batch, "proof": opt(b.proof), "age": opt(b.age),
                  "photo": NSNull()] as [String: Any]
             },
             "pours": d.pours.prefix(5_000).map { p in

@@ -37,6 +37,11 @@ struct BottleValue: Codable, Identifiable, Hashable {
     var createdAt: Date?
     var updatedAt: Date?
     var hasPhoto = false
+    /// A store pick or a batch the catalog doesn't know (yet), on a line's base
+    /// (Logic/Batches.swift): its own batch, proof and age.
+    var batch = ""
+    var proof: Double?
+    var age: Double?
 }
 
 struct PourValue: Codable, Identifiable, Hashable {
@@ -184,6 +189,8 @@ struct BarPourStats: Hashable {
 }
 
 struct ShelfEntry: Identifiable, Hashable {
+    /// The whiskey as the front bottle shows it: a store pick or an unlisted batch
+    /// with its own batch, proof and age (Batches.withBottle).
     var expr: ExpressionInfo
     var brand: BrandInfo?
     var company: CompanyInfo?
@@ -241,7 +248,7 @@ enum Derive {
             let sealed = bottles.filter { $0.status == .sealed }.sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
             guard let front = bottles.first(where: \.isDefault) ?? open.first ?? sealed.first else { continue }
             let brand = data.brand(of: expr)
-            r.entries.append(ShelfEntry(expr: expr, brand: brand, company: data.company(of: brand), front: front,
+            r.entries.append(ShelfEntry(expr: Batches.withBottle(expr, front), brand: brand, company: data.company(of: brand), front: front,
                                         open: open, backups: sealed.filter { $0.id != front.id }, bottles: bottles,
                                         stats: stats[exprID]))
         }
@@ -263,7 +270,7 @@ enum Derive {
         guard !q.isEmpty else { return true }
         let x = e.expr
         let hay = [x.name, e.brand?.name, e.company?.name, x.distillery, x.kind.label, x.nose, x.palate, x.finishNotes,
-                   x.blurb, x.mashBill, x.finish, e.front.pick, e.front.barrel]
+                   x.blurb, x.mashBill, x.finish, e.front.pick, e.front.barrel, x.batch, x.batch.map { Batches.code($0) }]
             .compactMap { $0?.lowercased() }
             .joined(separator: " ")
         return q.split(separator: " ").allSatisfy { hay.contains($0) }

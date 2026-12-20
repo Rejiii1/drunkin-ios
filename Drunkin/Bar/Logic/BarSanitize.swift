@@ -130,6 +130,7 @@ extension ExpressionInfo {
         e.myTake = myTake.map { Sanitize.paragraph($0, max: 2_000) }
         e.buyAgain = buyAgain.flatMap { v in Flavor.buyAgain.contains { $0.key == v } ? v : nil }
         e.label = label?.sanitizedLabel()
+        e.line = line.map(Sanitize.id).flatMap { $0.isEmpty ? nil : $0 }
         return e
     }
 }
@@ -153,6 +154,9 @@ extension BottleValue {
         b.exit = Flavor.exits.contains { $0.key == exit } ? exit : ""
         b.exitNote = Sanitize.line(exitNote, max: 200)
         b.exitPrice = Sanitize.money(exitPrice)
+        b.batch = Sanitize.line(batch, max: 40)
+        b.proof = proof.flatMap { $0.isFinite ? (min(200, max(40, $0)) * 10).rounded() / 10 : nil }
+        b.age = age.flatMap { $0.isFinite && $0 >= 0 ? (min(80, $0) * 100).rounded() / 100 : nil }
         return b
     }
 }
