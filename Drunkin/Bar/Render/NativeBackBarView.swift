@@ -174,11 +174,12 @@ struct NativeBackBarView: UIViewRepresentable {
                 room = r
             }
             if !shownOnce {
-                // The first build fills the shelf a slice at a time, a frame
-                // apart, so the app never locks up while it does (the splash
-                // stays up until it's done).
-                while !placeBottles(s, budget: 0.008) {
-                    try? await Task.sleep(for: .milliseconds(1))
+                // The first build fills the shelf in slices, so the main
+                // thread never stalls for long (the splash stays up until
+                // it's done). Slices are long and there's no wait between
+                // them: short ones with a pause made the build crawl.
+                while !placeBottles(s, budget: 0.05) {
+                    await Task.yield()
                     guard !Task.isCancelled else { return }
                 }
             }

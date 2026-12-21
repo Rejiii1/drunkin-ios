@@ -77,6 +77,18 @@ struct ExpressionDetailView: View {
             }
             .listRowBackground(Color.clear)
 
+            Section {
+                Button { pouring = true } label: { Label("Log a pour", systemImage: "wineglass") }
+                    .disabled(live.isEmpty)
+                Button {
+                    var b = BottleValue(expressionID: exprID)
+                    b.sizeML = current?.sizeML ?? 750
+                    b.purchasedAt = Date()
+                    bar.save(b)
+                } label: { Label(live.isEmpty ? "Add a bottle of this" : "Add a backup to the bunker", systemImage: "plus.square.on.square") }
+            }
+            .listRowBackground(Theme.card)
+
             if let b = current {
                 Section {
                     bottleControls(b, liveCount: live.count)
@@ -105,18 +117,6 @@ struct ExpressionDetailView: View {
                 }
                 .listRowBackground(Theme.card)
             }
-
-            Section {
-                Button { pouring = true } label: { Label("Log a pour", systemImage: "wineglass") }
-                    .disabled(live.isEmpty)
-                Button {
-                    var b = BottleValue(expressionID: exprID)
-                    b.sizeML = current?.sizeML ?? 750
-                    b.purchasedAt = Date()
-                    bar.save(b)
-                } label: { Label(live.isEmpty ? "Add a bottle of this" : "Add a backup to the bunker", systemImage: "plus.square.on.square") }
-            }
-            .listRowBackground(Theme.card)
 
             Section("Flavor") {
                 FlavorRadar(values: expr.flavorValues)
