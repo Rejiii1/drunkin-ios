@@ -35,6 +35,9 @@ final class BatchesTests: XCTestCase {
         XCTAssertTrue(labels("the-reveries-murder-of-crows").contains("No. 21 (Cask in Point, Pour tu Madre)"))
         XCTAssertTrue(labels("the-reveries-the-deep").contains("Tide 1"))
         XCTAssertTrue(labels("the-reveries-dread").contains("Batch SVI-1 (Small Victories Imports)"))
+        XCTAssertEqual(labels("the-reveries-murder-of-crows").last, "No. 1 (T8KE)")
+        XCTAssertTrue(labels("the-reveries-single-barrel-8-year").contains("Nightfall (Whelan's Liquors) · Cask 27388"))
+        XCTAssertTrue(labels("the-reveries-single-barrel-8-year").contains("Austin Bourbon Junkies"))
         for base in Set(all.compactMap(\.line)) {
             let l = labels(base)
             XCTAssertEqual(Set(l).count, l.count, "\(base) lists two batches the same: \(l)")
@@ -138,6 +141,18 @@ final class BatchesTests: XCTestCase {
         s.updateBottle(cid) { $0.batch = "26C" }
         XCTAssertEqual(s.data.bottleByID[cid]?.expressionID, "stagg-26c")
         XCTAssertEqual(s.data.pours.first { $0.id == p }?.expressionID, "stagg-26c")
+    }
+
+    func testSingleBarrelYearsListPicksByName() {
+        let all = Catalog.bundled.expressions
+        let base = all.first { $0.id == "the-reveries-single-barrel-8-year" }
+        XCTAssertTrue(Batches.arePicks(base))
+        XCTAssertFalse(Batches.arePicks(all.first { $0.id == "stagg" }))
+        let labels = Batches.listed(all, base: base).map { Batches.label($0, base: base) }
+        XCTAssertEqual(labels, labels.sorted { $0.localizedStandardCompare($1) == .orderedAscending })
+        let hit = Batches.start(base, all: all, search: "reveries nightfall")
+        XCTAssertEqual(hit?.choice, .batch("the-reveries-sb-8-nightfall"))
+        XCTAssertEqual(Batches.start(base, all: all)?.choice, .other)
     }
 
     func testEveryFormerBatchIsInTheCatalog() {

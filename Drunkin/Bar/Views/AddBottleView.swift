@@ -35,7 +35,7 @@ struct AddBottleView: View {
                             VStack(alignment: .leading) {
                                 Text(bar.data.fullName(e)).foregroundStyle(Theme.cream)
                                 if let batches = lines[e.id] {
-                                    Text("\(e.kind.label) · \(batches.count) batches · \(Batches.proofRange(batches)) proof").font(.caption).foregroundStyle(Theme.muted)
+                                    Text("\(e.kind.label) · \(batches.count) \(Batches.arePicks(e) ? "picks" : "batches") · \(Batches.proofRange(batches)) proof").font(.caption).foregroundStyle(Theme.muted)
                                 } else {
                                     Text("\(e.kind.label) · \(Flavor.proofLabel(e.proof)) proof").font(.caption).foregroundStyle(Theme.muted)
                                 }

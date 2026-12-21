@@ -16,17 +16,22 @@ struct BatchPickerSection: View {
 
     var body: some View {
         let base = bar.data.expressionByID[pick.base]
-        let batches = Batches.of(bar.data.expressions, base: pick.base)
+        let batches = Batches.listed(bar.data.expressions, base: base)
+        let picks = Batches.arePicks(base)
         Section {
-            Picker("Batch", selection: $pick.choice) {
+            Picker(picks ? "Pick" : "Batch", selection: $pick.choice) {
                 ForEach(batches) { e in
                     Text([Batches.label(e, base: base), e.proof.map { Flavor.proofLabel($0) } ?? ""]
                         .filter { !$0.isEmpty }.joined(separator: " · "))
                         .tag(Batches.Choice.batch(e.id))
                 }
                 Divider()
-                Text("Store pick or single barrel").tag(Batches.Choice.pick)
-                Text("A batch not listed").tag(Batches.Choice.other)
+                if picks {
+                    Text("A pick not listed").tag(Batches.Choice.other)
+                } else {
+                    Text("Store pick or single barrel").tag(Batches.Choice.pick)
+                    Text("A batch not listed").tag(Batches.Choice.other)
+                }
             }
             .pickerStyle(.menu)
             .tint(Theme.amber)
@@ -34,8 +39,8 @@ struct BatchPickerSection: View {
                 Text(blurb).font(.footnote).foregroundStyle(Theme.muted)
             }
             if pick.choice == .other {
-                LabeledContent("Batch") {
-                    TextField("e.g. 26G", text: $pick.batch)
+                LabeledContent(picks ? "Cask #" : "Batch") {
+                    TextField(picks ? "e.g. 27388" : "e.g. 26G", text: $pick.batch)
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
                         .multilineTextAlignment(.trailing)
@@ -54,7 +59,7 @@ struct BatchPickerSection: View {
                 }
             }
         } header: {
-            Text("Batch")
+            Text(picks ? "Pick" : "Batch")
         } footer: {
             switch pick.choice {
             case .pick:
@@ -63,6 +68,8 @@ struct BatchPickerSection: View {
                 let typed = Batches.code(pick.batch)
                 if !typed.isEmpty, let hit = batches.first(where: { Batches.code($0.batch) == typed }) {
                     Text("\(Batches.label(hit, base: base)) is listed: the bottle goes on it.")
+                } else if picks {
+                    Text("Name the pick under This bottle. The label prints this cask number.")
                 } else {
                     Text("If this batch is added to the catalog later, the bottle moves to it.")
                 }
