@@ -191,14 +191,18 @@ enum BottleKit {
         guard let file else { return nil }
         let key = "\(file)@\(maxPixels ?? 0)"
         if let t = artCache[key] { return t }
-        guard let url = root?.appendingPathComponent("art").appendingPathComponent(file),
-              let (img, alpha) = decode(url, maxPixels: maxPixels),
+        let images = decoded.removeValue(forKey: key)
+            ?? root.flatMap { decode($0.appendingPathComponent("art").appendingPathComponent(file), maxPixels: maxPixels) }
+        guard let (img, alpha) = images,
               let tex = try? TextureResource.generate(from: img, options: .init(semantic: .color)) else { return nil }
         let mask = alpha.flatMap { try? TextureResource.generate(from: $0, options: .init(semantic: .raw)) }
         let out = (tex, mask)
         artCache[key] = out
         return out
     }
+
+    /// Label images `prepare` decoded ahead of time, waiting to become textures.
+    private static var decoded: [String: (CGImage, CGImage?)] = [:]
 
     /// Reads a label image and its transparency mask. Pure CPU work, safe off
     /// the main thread.
@@ -210,16 +214,15 @@ enum BottleKit {
         return (img, TextureMask.alpha(of: img))
     }
 
-    /// Gets the shelf's label art ready before the bar is built: images are
-    /// decoded in parallel off the main thread and handed to the GPU without
-    /// blocking it, so building the bottles only picks textures out of the
-    /// cache. Without this, a full bar froze the app for a couple of seconds
-    /// at launch.
+    /// Decodes the shelf's label art (image and transparency mask) in
+    /// parallel off the main thread before the bar is built, which was most
+    /// of the work. Building a bottle then only turns the decoded images into
+    /// textures, a quick synchronous step.
     @MainActor static func prepare(_ files: Set<String>, maxPixels: Int) async {
         guard let dir = root?.appendingPathComponent("art") else { return }
-        let todo = files.filter { artCache["\($0)@\(maxPixels)"] == nil }
+        let todo = files.filter { artCache["\($0)@\(maxPixels)"] == nil && decoded["\($0)@\(maxPixels)"] == nil }
         guard !todo.isEmpty else { return }
-        let decoded = await withTaskGroup(of: (String, CGImage, CGImage?)?.self) { group in
+        let out = await withTaskGroup(of: (String, CGImage, CGImage?)?.self) { group in
             for file in todo {
                 group.addTask {
                     decode(dir.appendingPathComponent(file), maxPixels: maxPixels).map { (file, $0.0, $0.1) }
@@ -229,15 +232,7 @@ enum BottleKit {
             for await item in group { if let item { out.append(item) } }
             return out
         }
-        for (file, img, alpha) in decoded {
-            guard !Task.isCancelled else { return }
-            let key = "\(file)@\(maxPixels)"
-            guard artCache[key] == nil,
-                  let tex = try? await TextureResource(image: img, options: .init(semantic: .color)) else { continue }
-            var mask: TextureResource?
-            if let alpha { mask = try? await TextureResource(image: alpha, options: .init(semantic: .raw)) }
-            artCache[key] = (tex, mask)
-        }
+        for (file, img, alpha) in out { decoded["\(file)@\(maxPixels)"] = (img, alpha) }
     }
 
     /// Frees cached GPU resources (memory warnings).
@@ -246,6 +241,7 @@ enum BottleKit {
         liquidCache.removeAll()
         textureCache.removeAll()
         artCache.removeAll()
+        decoded.removeAll()
     }
 }
 
