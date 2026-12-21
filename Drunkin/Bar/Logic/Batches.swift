@@ -60,6 +60,8 @@ enum Batches {
         if digits, t.count == 4, t.hasPrefix("19") || t.hasPrefix("20") { return "\(t) release" }
         let lower = t.lowercased()
         if lower.hasPrefix("batch") || lower.hasPrefix("cask") { return t }
+        // a pick known by its name, not a number ("Nightfall")
+        if !t.contains(where: \.isNumber), t.count > 4 { return t }
         if digits, t.count >= 3 { return "Cask \(t)" }
         return "Batch \(t)"
     }
@@ -118,8 +120,43 @@ enum Batches {
     /// The picker's starting value for a bottle, or for a whiskey picked in Add
     /// (a batch picked straight from search starts on that batch; the base on the
     /// batch the search named, a word like "26c", else the newest).
+    /// A single-barrel line (The Reveries' single barrels by year): its entries
+    /// are picks, each its own cask, listed by name rather than newest first.
+    static func arePicks(_ base: ExpressionInfo?) -> Bool { base?.tags?.contains("single-barrel") ?? false }
+
+    /// A line's entries as the picker lists them: batches newest first, picks by name.
+    static func listed(_ all: [ExpressionInfo], base: ExpressionInfo?) -> [ExpressionInfo] {
+        guard let base else { return [] }
+        let list = of(all, base: base.id)
+        guard arePicks(base) else { return list }
+        return list.sorted { label($0, base: base).localizedStandardCompare(label($1, base: base)) == .orderedAscending }
+    }
+
     static func start(_ e: ExpressionInfo?, bottle: BottleValue? = nil, all: [ExpressionInfo], search: String = "") -> Pick? {
         guard let e, let base = e.line else { return nil }
+        let baseInfo = all.first { $0.id == base }
+        if arePicks(baseInfo) {
+            // Picks: the one named in the search, else "a pick not listed" with
+            // its own cask number (there's no sensible pick to start on).
+            var p = Pick(base: base, choice: .other)
+            if let b = bottle {
+                p.batch = b.batch
+                p.proof = b.proof.map { Flavor.proofLabel($0) } ?? ""
+                p.age = b.age.map { $0.formatted(.number.grouping(.never)) } ?? ""
+            }
+            if e.id != base {
+                p.choice = .batch(e.id)
+            } else if bottle == nil {
+                let words = search.lowercased().split(separator: " ").map(String.init).filter { $0.count > 2 }
+                let baseWords = Set((baseInfo?.name ?? "").lowercased().split(separator: " ").map(String.init))
+                let wanted = words.filter { !baseWords.contains($0) && $0 != "reveries" && $0 != "the" }
+                if !wanted.isEmpty, let hit = of(all, base: base).first(where: { x in
+                    let l = label(x, base: baseInfo).lowercased()
+                    return wanted.allSatisfy { l.contains($0) }
+                }) { p.choice = .batch(hit.id) }
+            }
+            return p
+        }
         var p = Pick(base: base)
         if let b = bottle {
             p.batch = b.batch
@@ -192,6 +229,7 @@ enum Batches {
             "the-reveries-raven": ("VI", reveriesLines),
             "the-reveries-the-deep": ("2", reveriesLines),
             "the-reveries-dread": ("1", reveriesLines),
+            "the-reveries-murder-of-crows": ("1", reveriesLines),
         ]
     }()
 }
