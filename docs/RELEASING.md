@@ -88,6 +88,8 @@ Apple requires a public Privacy Policy URL and Support URL. They're in `docs/`.
 The workflow also runs on its own every day at 10:00 UTC, after the web app's nightly bottle
 job, and uploads a build only when the web repo or this repo has new commits since the last
 successful TestFlight run. Otherwise that run finishes in seconds without building.
+It tries again at 20:00 UTC, because GitHub sometimes cancels a build when no Mac runner
+frees up within 15 minutes; schedules also often start hours late.
 
 4. Install via the TestFlight app on two iPhones. Run through the
    [test plan](#test-plan-before-submitting).
