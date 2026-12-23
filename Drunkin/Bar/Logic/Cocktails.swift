@@ -387,7 +387,7 @@ enum Cocktails {
         let list = pool.isEmpty ? ready : pool
         let night = d.addingTimeInterval(-5 * 3600)
         let c = Calendar.current.dateComponents([.year, .month, .day], from: night)
-        // Typed steps: Xcode 26.3 can't type-check these as single expressions.
+        // Typed steps: slower Macs (and Xcode 26.3) can't type-check these as single expressions.
         let year: Int = c.year ?? 0
         let month: Int = (c.month ?? 1) - 1
         let day: Int = c.day ?? 1

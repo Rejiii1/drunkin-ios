@@ -86,7 +86,7 @@ enum BarPicker {
             var acc = 0.0
             for i in w.indices { acc += w[i] * (i < f.count ? f[i] : 0) }
             fit = acc / (5 * total)
-            // Typed steps: Xcode 26.3 can't type-check this as one chain.
+            // Typed steps: slower Macs (and Xcode 26.3) can't type-check this as one chain.
             var strong: [(i: Int, v: Double)] = []
             for i in w.indices {
                 let level: Double = i < f.count ? f[i] : 0
