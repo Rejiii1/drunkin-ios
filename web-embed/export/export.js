@@ -5,8 +5,8 @@
 import { SHAPE_KEYS, shapeOf, totalH, maxR, fillHeight, tagKind } from '../../shared/shapes.js';
 import { liquidColor } from '../../shared/flavor.js';
 import { glassGeometry, innerGeometry, labelGeometry, bandGeometry, tagGeometry, capGeometry, labelAspect } from '../../src/three/parts.js';
-import { labelCanvas, bandCanvas, tagCanvas, capCanvas, labelIsClear, bandIsClear, hasCapArt, primeLabels, labelSpecOf, labelFontsReady } from '../../src/lib/labelArt.js';
-import { artIdle } from '../../src/lib/labelKit.js';
+import { labelCanvas, bandCanvas, tagCanvas, capCanvas, labelIsClear, bandIsClear, hasCapArt, labelSpecOf, labelFontsReady } from '../../src/lib/labelArt.js';
+import { artIdle, artMisses } from '../../src/lib/labelKit.js';
 import { tagSpot } from '../../shared/shapes.js';
 import catalog from '../../seed/catalog.json';
 import { createElement } from 'react';
@@ -87,12 +87,14 @@ const BATCH_SHAPES = new Set(['stagg']);
 const BATCH_EXPRESSIONS = new Set(['stagg']);
 const BATCH_KEYS = [22, 23, 24, 25, 26, 27].flatMap((y) => [...'ABCDEF'].map((l) => `${y}${l}`));
 
-const image = (canvas) => (canvas ? canvas.toDataURL('image/webp', 0.92).split(',')[1] : null);
+// A dry run (dry = true) paints without encoding.
+let dry = false;
+const image = (canvas) => (!canvas ? null : dry ? '' : canvas.toDataURL('image/webp', 0.92).split(',')[1]);
 
 const brands = new Map(catalog.brands.map((b) => [b.id, b]));
 const exprs = catalog.expressions.map((e) => ({ ...e, brandId: e.brandId || e.brand }));
 
-function expression(id) {
+function paint(id) {
   const e = exprs.find((x) => x.id === id);
   const brand = brands.get(e.brandId);
   const key = e.shape || 'classic';
@@ -131,18 +133,24 @@ function expression(id) {
   };
 }
 
-async function ready() {
-  primeLabels(exprs.map((e) => labelSpecOf(e, brands.get(e.brandId))));
-  for (let i = 0; i < 600 && !labelFontsReady(); i++) await new Promise((r) => setTimeout(r, 100));
-  // Paint everything once so every painter asks for its art, then wait for it.
-  for (const e of exprs) {
+// Painters load their art the first time they ask for it: paint dry until none is missing, then for real.
+async function expression(id) {
+  for (let i = 0; i < 10; i++) {
+    const before = artMisses();
+    dry = true;
     try {
-      expression(e.id);
-    } catch {
-      /* painted again below */
+      paint(id);
+    } finally {
+      dry = false;
     }
+    if (artMisses() === before) return paint(id);
+    await artIdle();
   }
-  await artIdle();
+  throw new Error(`${id}: its art never finished loading`);
+}
+
+async function ready() {
+  for (let i = 0; i < 600 && !labelFontsReady(); i++) await new Promise((r) => setTimeout(r, 100));
   return { fonts: labelFontsReady(), shapes: SHAPE_KEYS.length, expressions: exprs.length };
 }
 
@@ -156,6 +164,7 @@ document.body.appendChild(host);
 const root2d = createRoot(host);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+let render2d = 0;
 async function bottle2d(id, full) {
   const e = exprs.find((x) => x.id === id);
   const brand = brands.get(e.brandId);
@@ -163,13 +172,18 @@ async function bottle2d(id, full) {
   const entry = { expr: e, brand };
   const props = bottlePropsFromEntry(entry, { status: full ? 'sealed' : 'open', fill: full ? 1 : 0 });
   props.photo = null;
-  root2d.render(createElement(BottleSvg, { ...props, style: { width: 200, height: 320 } }));
+  // The class marks this render, so a slow machine can't hand back the bottle drawn before it.
+  const mark = `r${++render2d}`;
+  root2d.render(createElement(BottleSvg, { ...props, className: mark, style: { width: 200, height: 320 } }));
   const want = def.label2 && !def.label2.dark ? 2 : 1;
-  for (let i = 0; i < 60; i++) {
-    await sleep(50);
-    const svg = host.querySelector('svg');
-    if (svg && svg.querySelectorAll('image').length >= want) break;
+  // The label and the neck band are each one blob: URL, however many slices show it.
+  let arts = 0;
+  for (let i = 0; i < 1000 && arts < want; i++) {
+    await sleep(10);
+    const images = [...host.querySelectorAll(`svg.${mark} image`)];
+    arts = new Set(images.map((el) => el.getAttribute('href')).filter((h) => h?.startsWith('blob:'))).size;
   }
+  if (arts < want) throw new Error(`${id}: only ${arts} of ${want} pieces of art were painted`);
   await artIdle();
   await sleep(30);
   const svg = host.querySelector('svg');

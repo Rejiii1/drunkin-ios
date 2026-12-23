@@ -42,7 +42,7 @@ jobs:
           persist-credentials: false
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: bash scripts/install-xcodegen.sh
 
       - name: Generate project
         run: xcodegen generate
