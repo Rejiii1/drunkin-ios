@@ -90,6 +90,10 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Turn off Spotlight
+        # A fresh runner indexes its whole disk, which takes much of the CPU from the build.
+        run: sudo mdutil -a -i off || true
+
       - name: Install XcodeGen
         run: bash scripts/install-xcodegen.sh
 
