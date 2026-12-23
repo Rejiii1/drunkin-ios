@@ -94,7 +94,11 @@ async function openExporter() {
       });
     }
     const call = async (expr) => {
-      const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+      let timer;
+      const late = new Promise((_, no) => {
+        timer = setTimeout(() => no(new Error(`${expr}: no answer from Chrome in 3 minutes`)), 180_000);
+      });
+      const r = await Promise.race([send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }), late]).finally(() => clearTimeout(timer));
       if (r.result?.exceptionDetails) throw new Error(`${expr}: ${r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text}`);
       return r.result.result.value;
     };
@@ -177,6 +181,7 @@ try {
       out[`bottle2d${k === 'empty' ? 'Empty' : 'Full'}`] = file;
     }
     done.set(eid, out);
+    if (done.size % 50 === 0) console.log(`${done.size} of ${eids.length} bottles, ${Math.round(performance.now() / 1000)} s`);
   }
   await Promise.all(exporters.map(work));
   for (const eid of eids) manifest.expressions[eid] = done.get(eid);
