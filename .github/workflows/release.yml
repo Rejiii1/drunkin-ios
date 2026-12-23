@@ -32,7 +32,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: release
+  group: export-timing
   cancel-in-progress: false
 
 jobs:
@@ -81,7 +81,7 @@ jobs:
     # on the Apple silicon ones (macos-26 and macos-15) for lack of a free machine.
     runs-on: macos-26-intel
     # Room for a slow machine: one upload took 50 min here.
-    timeout-minutes: 150
+    timeout-minutes: 30
     environment: release
     env:
       HAS_WEB_TOKEN: ${{ secrets.WEB_REPO_TOKEN != '' }}
@@ -129,74 +129,21 @@ jobs:
         with:
           node-version: 22
 
-      - name: Build the 3D bar, bottle kit and catalog
-        if: ${{ env.HAS_WEB_TOKEN == 'true' }}
+      - name: Time the export
         run: |
-          cd web-src && npm ci --no-audit --no-fund --ignore-scripts && cd ..
-          bash web-embed/build.sh web-src BarScene BottleKit
-          # New bottles from the web app's nightly job only show up in the app
-          # if their catalog entries ship too, not just their art.
-          node web-embed/catalog.mjs web-src Drunkin/Resources/Catalog.json
-          rm -rf web-src
-
-      - name: Generate project
-        run: xcodegen generate
-
-      - name: Install App Store Connect API key
-        env:
-          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-        run: |
-          umask 077
-          mkdir -p "$RUNNER_TEMP/asc"
-          printf '%s' "$ASC_KEY_P8_BASE64" | base64 --decode > "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
-          echo "ASC_KEY_PATH=$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" >> "$GITHUB_ENV"
-
-      - name: Revoke old CI development certificates
-        env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-        run: node scripts/revoke-ci-dev-certs.mjs
-
-      - name: Archive
-        env:
-          CLOUDKIT_ENV: ${{ inputs.cloudkit_env || 'Production' }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-        run: |
-          xcodebuild archive \
-            -project Drunkin.xcodeproj \
-            -scheme Drunkin \
-            -configuration Release \
-            -destination "generic/platform=iOS" \
-            -archivePath "$RUNNER_TEMP/Drunkin.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$ASC_KEY_PATH" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            CODE_SIGN_STYLE=Automatic \
-            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
-            CLOUDKIT_ENV="$CLOUDKIT_ENV" \
-            -quiet
-
-      - name: Upload to App Store Connect
-        env:
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-        run: |
-          sed "s/__TEAM_ID__/$APPLE_TEAM_ID/" scripts/ExportOptions.plist > "$RUNNER_TEMP/ExportOptions.plist"
-          xcodebuild -exportArchive \
-            -archivePath "$RUNNER_TEMP/Drunkin.xcarchive" \
-            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
-            -exportPath "$RUNNER_TEMP/export" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$ASC_KEY_PATH" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
-
-      - name: Remove API key
-        if: always()
-        run: rm -rf "$RUNNER_TEMP/asc"
+          sudo mdutil -a -i off || true
+          cd web-src && npm ci --no-audit --no-fund --ignore-scripts
+          mkdir ios-embed && cp -r ../web-embed/export ios-embed/export
+          EXPORT_PAGE_OUT="$RUNNER_TEMP/page" npx vite build --config ios-embed/export/vite.config.mjs | tail -1
+          cd ..
+          t() {
+            echo "=== $1: $2 Chromes, flags '$3'"; uptime; s=$(date +%s)
+            LIMIT=80 WORKERS=$2 FLAGS="$3" perl -e 'alarm 300; exec @ARGV' node web-embed/export/run.mjs "$RUNNER_TEMP/page" "$RUNNER_TEMP/$1" || echo "failed or ran out of time"
+            echo "$1 took $(( $(date +%s) - s )) s"; pkill -f drunkin-export- || true
+          }
+          t a 4 "--disable-gpu"
+          t b 4 ""
+          t c 4 "--disable-gpu"
+          t d 3 "--disable-gpu"
+          ps -Aro %cpu,rss,comm > "$RUNNER_TEMP/ps"; head -8 "$RUNNER_TEMP/ps"
+          for x in b c d; do echo "a against $x: $(diff -rq "$RUNNER_TEMP/a" "$RUNNER_TEMP/$x" | wc -l) files differ"; done

@@ -38,7 +38,7 @@ function writeMesh(file, m) {
 async function openExporter() {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'drunkin-export-'));
   // Port 0: Chrome picks a free one and writes it to its profile.
-  const proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--enable-unsafe-swiftshader', '--use-angle=swiftshader', 'about:blank'], { stdio: 'ignore' });
+  const proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--enable-unsafe-swiftshader', '--use-angle=swiftshader', ...(process.env.FLAGS || '').split(' ').filter(Boolean), 'about:blank'], { stdio: 'ignore' });
   const close = async () => {
     proc.kill();
     await sleep(300);
@@ -137,7 +137,7 @@ try {
   // Each Chrome takes the next few bottles off the list (neighbours share a brand's art, loaded once per
   // Chrome); the manifest keeps the catalog's order.
   const TAKE = 8;
-  const eids = await exporters[0].call('window.drunkinExport.expressions()');
+  const eids = await exporters[0].call('window.drunkinExport.expressions()').then((l) => l.slice(0, Number(process.env.LIMIT) || undefined));
   const done = new Map();
   let next = 0;
   async function work({ call }) {
