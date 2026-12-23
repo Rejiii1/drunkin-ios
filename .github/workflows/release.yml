@@ -143,7 +143,23 @@ jobs:
           }
           t a 4 "--disable-gpu"
           t b 4 ""
-          t c 4 "--disable-gpu"
-          t d 3 "--disable-gpu"
-          ps -Aro %cpu,rss,comm > "$RUNNER_TEMP/ps"; head -8 "$RUNNER_TEMP/ps"
-          for x in b c d; do echo "a against $x: $(diff -rq "$RUNNER_TEMP/a" "$RUNNER_TEMP/$x" | wc -l) files differ"; done
+          python3 -m venv "$RUNNER_TEMP/v" && "$RUNNER_TEMP/v/bin/pip" -q install pillow
+          "$RUNNER_TEMP/v/bin/python" - "$RUNNER_TEMP/a/art" "$RUNNER_TEMP/b/art" <<'PY'
+          import sys, glob, os
+          from PIL import Image, ImageChops, ImageStat
+          a, b = sys.argv[1:]
+          rows = []
+          for p in glob.glob(a + '/**/*.webp', recursive=True):
+              q = os.path.join(b, os.path.relpath(p, a))
+              x, y = (Image.open(f).convert('RGBA') for f in (p, q))
+              if x.size != y.size:
+                  print('SIZE', p, x.size, y.size); continue
+              bg = [Image.alpha_composite(Image.new('RGBA', i.size, (120, 120, 120, 255)), i).convert('L') for i in (x, y)]
+              d = ImageChops.difference(*bg)
+              h = d.histogram(); n = sum(h)
+              rows.append((ImageStat.Stat(d).mean[0], sum(h[33:]) / n * 100, os.path.basename(p)))
+          rows.sort(reverse=True)
+          print(len(rows), 'images; mean difference of 255, % of pixels off by more than 32, name')
+          for r in rows[:15]: print('%.2f  %.2f%%  %s' % r)
+          print('median %.2f' % rows[len(rows) // 2][0])
+          PY
