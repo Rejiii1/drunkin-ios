@@ -510,8 +510,7 @@ struct MixSheet: View {
     @State private var name = ""
     @State private var saveRecipe = false
     @State private var personID: String?
-    @State private var rated = false
-    @State private var rating = 7.0
+    @State private var rating: Double?
     @State private var notes = ""
     @State private var when = Date()
     @State private var adding = false
@@ -603,15 +602,7 @@ struct MixSheet: View {
     }
 
     private var ratingSection: some View {
-        Section("Rating") {
-            Toggle("Rate it", isOn: $rated)
-            if rated {
-                HStack {
-                    Slider(value: $rating, in: 1...10, step: 0.5)
-                    RatingValue(rating: rating)
-                }
-            }
-        }
+        Section("Rating") { RatingField(rating: $rating) }
     }
 
     private var killTitle: String {
@@ -629,7 +620,7 @@ struct MixSheet: View {
             }
         }
         let parts = used.map { (bottleID: $0.bottle.id, oz: $0.oz) }
-        guard let out = bar.mix(cocktail: cocktail, parts: parts, rating: rated ? rating : nil, notes: notes, personID: personID, at: when) else { return }
+        guard let out = bar.mix(cocktail: cocktail, parts: parts, rating: rating, notes: notes, personID: personID, at: when) else { return }
         dry = out.dry.compactMap { bar.data.bottleByID[$0] }
         if dry.isEmpty { finish() } else { askKill = true }
     }

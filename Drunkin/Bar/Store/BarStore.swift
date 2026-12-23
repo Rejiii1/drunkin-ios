@@ -275,6 +275,52 @@ final class BarStore {
         return (o.uuid ?? UUID()).uuidString
     }
 
+    /// Takes back a pour just logged (and the rest of its drink): its bottles
+    /// go back exactly as they were in `before`, a sealed one sealed again.
+    func undoLog(_ id: String, before: [BottleValue]) {
+        deletePour(id)
+        for b in before {
+            updateBottle(b.id) {
+                $0.status = b.status
+                $0.fill = b.fill
+                $0.openedAt = b.openedAt
+                $0.killedAt = b.killedAt
+            }
+        }
+    }
+
+    /// The bottles that logging this pour again would come out of, lead first,
+    /// or none when its bottle is gone. A finished bottle's replacement on the
+    /// shelf stands in for it.
+    func bottlesToLogAgain(_ p: PourValue) -> [(bottle: BottleValue, oz: Double)] {
+        guard !p.away, p.mixID == nil else { return [] }
+        let out = ([p] + mixParts(of: p.id)).map { q -> (bottle: BottleValue, oz: Double)? in
+            if let b = q.bottleID.flatMap({ data.bottleByID[$0] }), b.status != .empty { return (b, q.oz) }
+            let id = data.expressionID(of: q)
+            return shelf.entries.first { $0.expr.id == id }.map { ($0.front, q.oz) }
+        }
+        // A drink is only offered again when everything in it is still here.
+        return out.contains { $0 == nil } ? [] : out.compactMap { $0 }
+    }
+
+    /// The same again, now: same bottles, size, serve and person; no rating or notes.
+    func logAgain(_ p: PourValue) -> (id: String, before: [BottleValue])? {
+        let parts = bottlesToLogAgain(p)
+        guard let lead = parts.first else { return nil }
+        let before = parts.map(\.bottle)
+        if p.style == "cocktail", !p.cocktail.isEmpty {
+            guard let out = mix(cocktail: p.cocktail, parts: parts.map { ($0.bottle.id, $0.oz) }, rating: nil, notes: "", personID: p.personID) else { return nil }
+            return (out.leadID, before)
+        }
+        let id = logPour(PourValue(bottleID: lead.bottle.id, expressionID: lead.bottle.expressionID, oz: p.oz, style: p.style, personID: p.personID))
+        return (id, before)
+    }
+
+    /// Puts back a pour that was just deleted, with the rest of its drink.
+    func restorePours(_ rows: [PourValue]) {
+        for p in rows { logPour(p) }
+    }
+
     /// Edits a pour; a changed size moves the bottle's level by the difference.
     func updatePour(_ p: PourValue) {
         guard let o = object(BarPour.self, uuid: p.id) else { return }
