@@ -1,54 +1,5 @@
 import SwiftUI
 
-struct LogTab: View {
-    @Environment(BarStore.self) private var bar
-    @State private var editing: PourValue?
-    @State private var search = ""
-
-    var body: some View {
-        NavigationStack {
-            let q = search.lowercased()
-            // A drink's other bottles show on its own row, not as pours of their own.
-            let pours = bar.data.pours.filter { p in
-                p.mixID == nil && (q.isEmpty || bar.data.fullName(bar.data.expression(bar.data.expressionID(of: p))).lowercased().contains(q)
-                    || p.notes.lowercased().contains(q)
-                    || Cocktails.name(of: p.cocktail, custom: bar.customCocktails).lowercased().contains(q))
-            }
-            let days = Dictionary(grouping: pours) { Calendar.current.startOfDay(for: $0.pouredAt) }
-            List {
-                if pours.isEmpty {
-                    Text("Your tasting log. Open a bottle on the Bar and tap Log a pour to rate it and keep notes.")
-                        .foregroundStyle(Theme.muted)
-                        .listRowBackground(Theme.card)
-                }
-                ForEach(days.keys.sorted(by: >), id: \.self) { day in
-                    Section(day.formatted(.dateTime.weekday(.wide).month().day().year())) {
-                        ForEach(days[day] ?? []) { p in
-                            Button { editing = p } label: { PourRow(pour: p) }
-                                .swipeActions {
-                                    Button("Delete", role: .destructive) { bar.deletePour(p.id) }
-                                }
-                        }
-                    }
-                    .listRowBackground(Theme.card)
-                }
-            }
-            .listStyle(.insetGrouped)
-            .screen()
-            .searchable(text: $search, prompt: "Bottle, drink or note")
-            .navigationTitle("Log")
-            .navigationBarTitleDisplayMode(.inline)
-            .sheet(item: $editing) { p in
-                let b = p.bottleID.flatMap { bar.data.bottleByID[$0] } ?? BottleValue(expressionID: p.expressionID ?? "", status: .open)
-                if let e = bar.data.expression(bar.data.expressionID(of: p)) {
-                    PourSheet(bottle: b, expr: e, existing: p)
-                }
-            }
-            .barDestinations()
-        }
-    }
-}
-
 struct HuntTab: View {
     @Environment(BarStore.self) private var bar
     @State private var adding = false

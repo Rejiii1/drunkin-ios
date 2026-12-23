@@ -12,7 +12,7 @@ rebuilt so it needs **no server, no accounts and no hosting**.
 ## The bar
 
 A port of the self-hosted Drunkin web app: the shelf (front bottle, bunker of sealed backups,
-fill levels), a tasting log with 1 to 10 ratings, the hunt list, a "what should I pour?" picker
+fill levels), a tasting log with 1 to 10 ratings (log from the shelf or anything had elsewhere), the hunt list, a "what should I pour?" picker
 with flavor moods and flights, collections, Blanton's letters and Dead Soldiers. It ships with a
 catalog of a few hundred whiskeys (facts and brand colors; bottles are drawn generically, no
 brand artwork). Data is Core Data mirrored to the user's **private iCloud database** by

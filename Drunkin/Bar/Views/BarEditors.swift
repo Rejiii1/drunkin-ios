@@ -1,149 +1,5 @@
 import SwiftUI
 
-/// Log a pour: how you had it, a rating (1 to 10 in halves), notes.
-struct PourSheet: View {
-    let bottle: BottleValue
-    let expr: ExpressionInfo
-    var existing: PourValue?
-    @Environment(BarStore.self) private var bar
-    @Environment(\.dismiss) private var dismiss
-    @State private var pour = PourValue()
-    @State private var rated = false
-    @State private var rating = 7.0
-    @State private var personID: String?
-    @State private var mixing: Recipe?
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                if existing == nil && !pour.away && bottle.status != .empty {
-                    Section {
-                        PourStage(bottle: bottle, expr: expr, oz: pour.oz, style: pour.style)
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                }
-                pourSection
-                ratingSection
-                notesSection
-                whoSection
-            }
-            .screen()
-            .navigationTitle(existing == nil ? "Log a pour" : "Edit pour")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Save") { save() } }
-            }
-            .sheet(item: $mixing) { r in
-                if let entry {
-                    MixSheet(recipe: r, parts: Cocktails.parts(r, base: entry, n: 1, picks: [:], entries: bar.shelf.entries), servings: 1) {
-                        dismiss()
-                    }
-                }
-            }
-            .onAppear {
-                if let existing {
-                    pour = existing
-                    rated = existing.rating != nil
-                    rating = existing.rating ?? 7
-                    personID = existing.personID
-                } else {
-                    pour.bottleID = bottle.id
-                    pour.expressionID = expr.id
-                    pour.oz = bar.defaultPourOz
-                }
-            }
-        }
-    }
-
-    private var pourSection: some View {
-        Section {
-            Text(bar.data.fullName(expr)).font(.headline)
-            DatePicker("When", selection: $pour.pouredAt, in: ...Date())
-            Picker("How", selection: $pour.style) {
-                ForEach(Flavor.styles, id: \.key) { Text($0.label).tag($0.key) }
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("How much")
-                    Spacer()
-                    Text(PourMath.ozLabel(pour.oz)).monospacedDigit().foregroundStyle(Theme.amber)
-                }
-                HStack(spacing: 8) {
-                    ForEach(PourMath.sizes, id: \.self) { oz in
-                        Button(PourMath.ozLabel(oz)) { pour.oz = oz }
-                            .buttonStyle(.bordered)
-                            .tint(pour.oz == oz ? Theme.amber : Theme.muted)
-                    }
-                }
-                Stepper("Exact", value: $pour.oz, in: 0.25...8, step: 0.25).labelsHidden()
-                if existing == nil && !pour.away && bottle.status != .empty {
-                    let left = max(0, PourMath.ozLeft(bottle) - pour.oz)
-                    Text("Leaves about \(PourMath.ozLabel(left)) in the bottle.").font(.caption).foregroundStyle(Theme.muted)
-                }
-            }
-            if pour.style == "cocktail" {
-                if existing == nil, let entry, bottle.status != .empty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Make it from a recipe: every bottle in it comes down.").font(.caption).foregroundStyle(Theme.muted)
-                        RecipeQuickPick(entry: entry) { mixing = $0 }
-                    }
-                }
-                TextField("Or just name it", text: $pour.cocktail)
-            }
-        }
-    }
-
-    private var ratingSection: some View {
-        Section("Rating") {
-            Toggle("Rate it", isOn: $rated)
-            if rated {
-                HStack {
-                    Slider(value: $rating, in: 1...10, step: 0.5)
-                    RatingValue(rating: rating)
-                }
-            }
-        }
-    }
-
-    private var notesSection: some View {
-        Section("Notes") {
-            TextField("What you tasted", text: $pour.notes, axis: .vertical).lineLimit(2...6)
-            Toggle("Had it somewhere else", isOn: $pour.away)
-            if pour.away { TextField("Where", text: $pour.place) }
-        }
-    }
-
-    private var whoSection: some View {
-        Section {
-            WhoPicker(personID: $personID)
-        } header: {
-            Text("Who it's for")
-        } footer: {
-            Text("Pours for someone else stay in the log but don't count toward your ratings.")
-        }
-    }
-
-    /// This bottle as a shelf entry, poured from itself.
-    private var entry: ShelfEntry? {
-        guard var e = bar.shelf.entries.first(where: { $0.expr.id == expr.id }) else { return nil }
-        e.front = bottle
-        return e
-    }
-
-    private func save() {
-        var p = pour
-        p.rating = rated ? rating : nil
-        if p.style != "cocktail" { p.cocktail = "" }
-        p.personID = personID
-        if !p.away { p.place = "" }
-        if existing == nil { bar.logPour(p) } else { bar.updatePour(p) }
-        dismiss()
-    }
-
-}
-
 struct PersonChip: View {
     var name: String
     var on: Bool
@@ -174,53 +30,6 @@ struct RatingValue: View {
             if let rating { Text(Flavor.ratingWord(rating)).font(.caption2).foregroundStyle(Theme.muted).lineLimit(1).fixedSize() }
         }
         .frame(minWidth: 44, alignment: .trailing)
-    }
-}
-
-struct PourRow: View {
-    var pour: PourValue
-    var showName = true
-    @Environment(BarStore.self) private var bar
-
-    var body: some View {
-        let expr = bar.data.expression(bar.data.expressionID(of: pour))
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 2) {
-                if showName { Text(isDrink ? drinkName : bar.data.fullName(expr)).font(.headline).foregroundStyle(Theme.cream) }
-                if isDrink && pour.mixID == nil { Text(mixLine(expr)).font(.caption).foregroundStyle(Theme.amber.opacity(0.85)).lineLimit(2) }
-                Text(subtitle).font(.caption).foregroundStyle(Theme.muted)
-                if !pour.notes.isEmpty { Text(pour.notes).font(.footnote).foregroundStyle(Theme.cream.opacity(0.85)) }
-            }
-            Spacer()
-            if let r = pour.rating {
-                VStack(alignment: .trailing, spacing: 0) {
-                    Text("★ \(r.formatted())").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.amber)
-                    Text(Flavor.ratingWord(r)).font(.caption2).foregroundStyle(Theme.muted)
-                }
-            }
-        }
-    }
-
-    private var subtitle: String {
-        var parts = [pour.pouredAt.formatted(date: .abbreviated, time: .shortened)]
-        if !(isDrink && showName) {
-            parts.append(isDrink ? drinkName : (Flavor.styles.first { $0.key == pour.style }?.label ?? pour.style))
-        }
-        if let pid = pour.personID, let p = bar.data.people.first(where: { $0.id == pid }) { parts.append("for \(p.name)") }
-        if !pour.place.isEmpty { parts.append("at \(pour.place)") }
-        return parts.joined(separator: " · ")
-    }
-
-    private var isDrink: Bool { pour.style == "cocktail" && !pour.cocktail.isEmpty }
-    private var drinkName: String { Cocktails.name(of: pour.cocktail, custom: bar.customCocktails) }
-
-    /// What went in: this pour's bottle, then the rest of the drink.
-    private func mixLine(_ expr: ExpressionInfo?) -> String {
-        let rest = bar.mixParts(of: pour.id).compactMap { p in
-            bar.data.expression(bar.data.expressionID(of: p)).map { "\(Cocktails.ozText(p.oz)) \(bar.data.fullName($0))" }
-        }
-        let first = "\(Cocktails.ozText(pour.oz)) \(bar.data.fullName(expr))"
-        return ([first] + rest).joined(separator: " + ")
     }
 }
 
@@ -559,9 +368,9 @@ struct PourStage: View {
         .padding(.horizontal, 12)
         .background(
             RadialGradient(colors: [Theme.amber.opacity(0.16), .clear], center: .bottom, startRadius: 0, endRadius: 260),
-            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+            in: RoundedRectangle(cornerRadius: 32, style: .continuous)
         )
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Theme.line))
+        .overlay(RoundedRectangle(cornerRadius: 32, style: .continuous).stroke(Theme.line))
     }
 }
 

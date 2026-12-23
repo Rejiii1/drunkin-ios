@@ -181,31 +181,38 @@ struct ToastView: View {
 
     var body: some View {
         if let toast = model.toast {
-            Button {
-                model.toast = nil
-                if let t = toast.tastingID, let p = toast.pourID, let tasting = model.tastings[t],
-                   let f = tasting.flight(containing: p) {
-                    tab = .pick
-                    path.append(Route.flight(t, f.id, focus: p))
+            HStack(spacing: 12) {
+                Button { tapped(toast) } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: toast.undo != nil ? "checkmark.circle.fill" : toast.pourID == nil ? "info.circle.fill" : "sparkles")
+                            .foregroundStyle(Theme.gold)
+                        Text(toast.text)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.cream)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if toast.pourID != nil {
+                            Text("See").font(.footnote).foregroundStyle(Theme.muted)
+                        }
+                    }
+                    .padding(.vertical, 14)
+                    .contentShape(Rectangle())
                 }
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: toast.pourID == nil ? "info.circle.fill" : "sparkles")
-                        .foregroundStyle(Theme.gold)
-                    Text(toast.text)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Theme.cream)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if toast.pourID != nil {
-                        Text("See").font(.footnote).foregroundStyle(Theme.muted)
+                if let undo = toast.undo {
+                    Button {
+                        withAnimation { model.toast = nil }
+                        undo()
+                    } label: {
+                        Text("Undo").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.gold)
+                            .frame(minWidth: 48, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                 }
-                .padding(14)
-                .background(Theme.card2, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.gold))
-                .shadow(color: .black.opacity(0.5), radius: 16, y: 6)
             }
+            .padding(.horizontal, 14)
+            .background(Theme.card2, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.gold))
+            .shadow(color: .black.opacity(0.5), radius: 16, y: 6)
             .buttonStyle(.plain)
             .padding(.horizontal)
             .padding(.bottom, 56)
@@ -214,6 +221,16 @@ struct ToastView: View {
                 try? await Task.sleep(for: .seconds(6))
                 if model.toast?.id == toast.id { withAnimation { model.toast = nil } }
             }
+        }
+    }
+
+    /// Goes to the pour it's about, if there is one; otherwise just puts it away.
+    private func tapped(_ toast: Toast) {
+        withAnimation { model.toast = nil }
+        if let t = toast.tastingID, let p = toast.pourID, let tasting = model.tastings[t],
+           let f = tasting.flight(containing: p) {
+            tab = .pick
+            path.append(Route.flight(t, f.id, focus: p))
         }
     }
 }

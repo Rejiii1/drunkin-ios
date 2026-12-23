@@ -227,6 +227,12 @@ enum Flavor {
         ("neat", "Neat"), ("water", "Splash of water"), ("rocks", "Rocks"), ("cocktail", "Cocktail"),
     ]
 
+    /// One-tap tasting notes for a pour, the web app's list.
+    static let tastingTags: [String] = axes.map { $0.label.lowercased() } + [
+        "caramel", "vanilla", "cherry", "cinnamon", "chocolate", "peanut", "orange", "honey", "pepper",
+        "leather", "banana", "mint", "tobacco", "coffee", "maple",
+    ]
+
     static let exits: [(key: String, label: String)] = [("gifted", "Gifted"), ("traded", "Traded"), ("sold", "Sold")]
 
     static let buyAgain: [(key: String, label: String)] = [

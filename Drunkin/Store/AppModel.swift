@@ -7,6 +7,10 @@ struct Toast: Identifiable, Equatable {
     var text: String
     var tastingID: UUID?
     var pourID: UUID?
+    /// Offers Undo beside the message.
+    var undo: (@MainActor () -> Void)?
+
+    static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
 }
 
 @MainActor

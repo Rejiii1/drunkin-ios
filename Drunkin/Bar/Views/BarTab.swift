@@ -216,6 +216,9 @@ struct BarTab: View {
                     Section(section.title) {
                         ForEach(section.entries) { e in
                             NavigationLink(value: BarRoute.expression(e.expr.id)) { ShelfEntryRow(entry: e) }
+                                .swipeActions(edge: .leading) {
+                                    Button { pourFor = e } label: { Label("Log a pour", systemImage: "wineglass") }.tint(Theme.amber)
+                                }
                                 .listRowBackground(Theme.card)
                         }
                     }
