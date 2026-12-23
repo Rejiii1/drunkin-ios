@@ -387,8 +387,13 @@ enum Cocktails {
         let list = pool.isEmpty ? ready : pool
         let night = d.addingTimeInterval(-5 * 3600)
         let c = Calendar.current.dateComponents([.year, .month, .day], from: night)
-        let k = UInt64((c.year ?? 0) * 400 + ((c.month ?? 1) - 1) * 32 + (c.day ?? 1))
-        return list[Int((k &* 2_654_435_761) % 4_294_967_296 % UInt64(list.count))]
+        // Typed steps: Xcode 26.3 can't type-check these as single expressions.
+        let year: Int = c.year ?? 0
+        let month: Int = (c.month ?? 1) - 1
+        let day: Int = c.day ?? 1
+        let k = UInt64(year * 400 + month * 32 + day)
+        let hash: UInt64 = (k &* 2_654_435_761) % 4_294_967_296
+        return list[Int(hash % UInt64(list.count))]
     }
 
     // MARK: Mixing

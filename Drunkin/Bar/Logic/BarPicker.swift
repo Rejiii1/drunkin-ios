@@ -86,12 +86,15 @@ enum BarPicker {
             var acc = 0.0
             for i in w.indices { acc += w[i] * (i < f.count ? f[i] : 0) }
             fit = acc / (5 * total)
-            let top = w.indices
-                .map { (i: $0, v: w[$0] * ($0 < f.count ? f[$0] : 0)) }
-                .filter { $0.v > 0 && ($0.i < f.count ? f[$0.i] : 0) >= 3 }
-                .sorted { $0.v > $1.v }
-                .prefix(2)
-                .map { Flavor.axes[$0.i].label.lowercased() }
+            // Typed steps: Xcode 26.3 can't type-check this as one chain.
+            var strong: [(i: Int, v: Double)] = []
+            for i in w.indices {
+                let level: Double = i < f.count ? f[i] : 0
+                let v: Double = w[i] * level
+                if v > 0 && level >= 3 { strong.append((i: i, v: v)) }
+            }
+            strong.sort { $0.v > $1.v }
+            let top: [String] = strong.prefix(2).map { Flavor.axes[$0.i].label.lowercased() }
             if top.count > 1 { why.append("\(top[0].capitalized) and \(top[1])") } else if let t = top.first { why.append("\(t.capitalized)-forward") }
         }
 
