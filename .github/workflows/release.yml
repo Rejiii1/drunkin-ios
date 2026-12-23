@@ -80,7 +80,8 @@ jobs:
     # The Intel Macs: same macOS and Xcode as macos-26, but GitHub kept cancelling jobs
     # on the Apple silicon ones (macos-26 and macos-15) for lack of a free machine.
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    # The bottle export alone takes 17 min on Apple silicon and far longer here.
+    timeout-minutes: 150
     environment: release
     env:
       HAS_WEB_TOKEN: ${{ secrets.WEB_REPO_TOKEN != '' }}
