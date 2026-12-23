@@ -80,7 +80,7 @@ jobs:
     # The Intel Macs: same macOS and Xcode as macos-26, but GitHub kept cancelling jobs
     # on the Apple silicon ones (macos-26 and macos-15) for lack of a free machine.
     runs-on: macos-26-intel
-    # The bottle export alone takes 17 min on Apple silicon and far longer here.
+    # Room for a slow machine: one upload took 50 min here.
     timeout-minutes: 150
     environment: release
     env:
@@ -91,7 +91,7 @@ jobs:
           persist-credentials: false
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: bash scripts/install-xcodegen.sh
 
       - name: Set version
         env:
