@@ -37,8 +37,9 @@ function writeMesh(file, m) {
 // One headless Chrome with the exporter page open: { call(expression), close() }.
 async function openExporter() {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'drunkin-export-'));
+  // No GPU: on a CI Mac, Chrome otherwise emulates one for every canvas, about three times slower.
   // Port 0: Chrome picks a free one and writes it to its profile.
-  const proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--enable-unsafe-swiftshader', '--use-angle=swiftshader', 'about:blank'], { stdio: 'ignore' });
+  const proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--disable-gpu', 'about:blank'], { stdio: 'ignore' });
   const close = async () => {
     proc.kill();
     await sleep(300);
