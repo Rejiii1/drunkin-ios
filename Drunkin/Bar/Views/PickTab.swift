@@ -9,19 +9,28 @@ struct PickTab: View {
     @State private var theme = "surprise"
     @State private var count = 4
     @State private var blind = false
+    @State private var allFlights = false
+    @State private var spins = 0
+    @State private var itemMemo = Memo<ItemKey, [PickItem]>()
+
+    private struct ItemKey: Equatable { var revision: Int; var sealed: Bool }
 
     var body: some View {
         NavigationStack(path: $path) {
-            let items = BarPicker.items(bar.data, shelf: bar.shelf, includeSealed: includeSealed)
+            let items = itemMemo(ItemKey(revision: bar.data.revision, sealed: includeSealed)) {
+                BarPicker.items(bar.data, shelf: bar.shelf, includeSealed: includeSealed)
+            }
             let ranked = moods.isEmpty ? [] : BarPicker.rank(items, moods: Array(moods), options: .init(fresh: true))
             List {
                 Section {
                     Button {
+                        spins += 1
                         withAnimation(.spring) {
                             spun = BarPicker.random(items, options: .init(fresh: true, moods: Array(moods)), seed: UInt64.random(in: 1...UInt64(UInt32.max)))
                         }
                     } label: { Label("Spin for a random pour", systemImage: "dice") }
                         .disabled(items.isEmpty)
+                        .sensoryFeedback(.impact, trigger: spins)
                     if let s = spun, let e = bar.data.expressionByID[s.exprID] {
                         NavigationLink(value: BarRoute.expression(s.exprID)) {
                             HStack(spacing: 12) {
@@ -55,9 +64,12 @@ struct PickTab: View {
                 .listRowBackground(Theme.card)
 
                 Section {
-                    let themes = BarPicker.availableThemes(items)
-                    Picker("Theme", selection: $theme) {
-                        ForEach(themes.isEmpty ? [BarPicker.themes[0]] : themes) { Text($0.label).tag($0.key) }
+                    let found = BarPicker.availableThemes(items)
+                    let themes = found.isEmpty ? [BarPicker.themes[0]] : found
+                    // A theme your shelf can no longer fill falls back to one it can.
+                    let theme = themes.contains { $0.key == self.theme } ? self.theme : themes[0].key
+                    Picker("Theme", selection: Binding(get: { theme }, set: { self.theme = $0 })) {
+                        ForEach(themes) { Text($0.label).tag($0.key) }
                     }
                     Stepper("Pours: \(count)", value: $count, in: 3...5)
                     Toggle("Blind (letters, not names)", isOn: $blind)
@@ -76,7 +88,7 @@ struct PickTab: View {
 
                 if !bar.data.flights.isEmpty {
                     Section("Past flights") {
-                        ForEach(bar.data.flights.prefix(10)) { f in
+                        ForEach(allFlights ? bar.data.flights : Array(bar.data.flights.prefix(5))) { f in
                             NavigationLink(value: BarRoute.flight(f.id)) {
                                 HStack {
                                     Text(f.name).foregroundStyle(Theme.cream)
@@ -84,6 +96,9 @@ struct PickTab: View {
                                     Text(f.createdAt?.formatted(date: .abbreviated, time: .omitted) ?? "").font(.caption).foregroundStyle(Theme.muted)
                                 }
                             }
+                        }
+                        if !allFlights && bar.data.flights.count > 5 {
+                            Button("Show all \(bar.data.flights.count)") { withAnimation { allFlights = true } }
                         }
                     }
                     .listRowBackground(Theme.card)
@@ -117,20 +132,13 @@ struct MoodChips: View {
         WrapLayout(spacing: 8) {
             ForEach(items, id: \.0) { key, label in
                 let on = selected.contains(key)
-                Button {
+                PersonChip(name: label, on: on) {
                     if on { selected.remove(key) } else { selected.insert(key) }
-                } label: {
-                    Text(label)
-                        .font(.subheadline)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .foregroundStyle(on ? Theme.onAmber : Theme.cream)
-                        .background(on ? Theme.amber : Theme.card2, in: Capsule())
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(.vertical, 4)
+        .sensoryFeedback(.selection, trigger: selected)
     }
 }
 
@@ -208,7 +216,6 @@ struct FlightDetailView: View {
         let b = bar.data.bottleByID[bottleID]
         let e = bar.data.expression(b?.expressionID)
         let hidden = f.blind && !f.revealed
-        let note = f.notes[bottleID] ?? FlightNote()
         return Section {
             HStack(spacing: 12) {
                 Text(BarPicker.letter(i)).font(.numeral(.title)).foregroundStyle(Theme.amber).frame(width: 32)
@@ -217,20 +224,48 @@ struct FlightDetailView: View {
                     if !hidden, let e { Text("\(Flavor.proofLabel(e.proof)) proof · \(Flavor.ageLabel(e.age))").font(.caption).foregroundStyle(Theme.muted) }
                 }
             }
-            HStack {
-                Text("Rating")
-                Slider(value: Binding(get: { note.rating ?? 5 }, set: { v in update(f, bottleID) { $0.rating = v } }), in: 1...10, step: 0.5)
-                RatingValue(rating: note.rating)
-            }
-            TextField("Notes", text: Binding(get: { note.notes }, set: { v in update(f, bottleID) { $0.notes = v } }), axis: .vertical)
+            GlassNote(flightID: f.id, bottleID: bottleID, saved: f.notes[bottleID] ?? FlightNote())
         }
     }
+}
 
-    private func update(_ f: FlightValue, _ bottleID: String, _ change: (inout FlightNote) -> Void) {
-        var g = f
-        var n = g.notes[bottleID] ?? FlightNote()
-        change(&n)
-        g.notes[bottleID] = n
-        bar.save(g)
+/// One glass's rating and notes. Held here while you slide and type, and saved
+/// as you pause or leave, so the whole bar isn't saved and rebuilt per tick.
+private struct GlassNote: View {
+    var flightID: String
+    var bottleID: String
+    var saved: FlightNote
+    @Environment(BarStore.self) private var bar
+    @State private var note: FlightNote
+    @FocusState private var typing: Bool
+
+    init(flightID: String, bottleID: String, saved: FlightNote) {
+        self.flightID = flightID
+        self.bottleID = bottleID
+        self.saved = saved
+        _note = State(initialValue: saved)
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            RatingField(rating: $note.rating)
+            Divider().overlay(Theme.line)
+            TextField("Notes", text: $note.notes, axis: .vertical).focused($typing)
+        }
+        .task(id: note) {
+            guard note != saved else { return }
+            try? await Task.sleep(for: .milliseconds(500))
+            if !Task.isCancelled { save() }
+        }
+        .onChange(of: typing) { _, now in if !now { save() } }
+        // From another of your devices.
+        .onChange(of: saved) { was, now in if note == was { note = now } }
+        .onDisappear { save() }
+    }
+
+    private func save() {
+        guard var f = bar.data.flights.first(where: { $0.id == flightID }), (f.notes[bottleID] ?? FlightNote()) != note else { return }
+        f.notes[bottleID] = note
+        bar.save(f)
     }
 }

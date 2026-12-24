@@ -95,6 +95,15 @@ struct RootView: View {
                 importError = (error as? LocalizedError)?.errorDescription ?? ImportError.unreadable.errorDescription
             }
         }
+        .onChange(of: phase) { _, p in
+            // The bar's own saves are immediate; the tastings' wait a moment.
+            if p != .active { model.flush() }
+        }
+        .alert("Couldn't save", isPresented: Binding(get: { problem != nil }, set: { if !$0 { bar.saveError = nil; model.saveError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(problem ?? "")
+        }
         .alert("Couldn't import", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -104,6 +113,8 @@ struct RootView: View {
 }
 
 extension RootView {
+    fileprivate var problem: String? { bar.saveError ?? model.saveError }
+
     /// Lifts the splash once the bar is ready (`gate.barReady` lifts it the
     /// moment it turns true), straight away when there's no bar to wait for,
     /// and after a few seconds at most, so a slow build never strands it.
@@ -178,6 +189,7 @@ struct ToastView: View {
     @Environment(AppModel.self) private var model
     @Binding var path: NavigationPath
     @Binding var tab: RootView.AppTab
+    @State private var drag: CGFloat = 0
 
     var body: some View {
         if let toast = model.toast {
@@ -217,7 +229,21 @@ struct ToastView: View {
             .padding(.horizontal)
             .padding(.bottom, 56)
             .transition(.move(edge: .bottom).combined(with: .opacity))
+            .offset(y: max(0, drag))
+            .gesture(
+                DragGesture(minimumDistance: 8)
+                    .onChanged { drag = $0.translation.height }
+                    .onEnded { g in
+                        withAnimation(.snappy) {
+                            if g.translation.height > 24 { model.toast = nil }
+                            drag = 0
+                        }
+                    }
+            )
+            .sensoryFeedback(toast.pourID == nil ? .success : .impact, trigger: toast.id)
             .task(id: toast.id) {
+                drag = 0
+                AccessibilityNotification.Announcement(toast.text).post()
                 try? await Task.sleep(for: .seconds(6))
                 if model.toast?.id == toast.id { withAnimation { model.toast = nil } }
             }
@@ -229,7 +255,11 @@ struct ToastView: View {
         withAnimation { model.toast = nil }
         if let t = toast.tastingID, let p = toast.pourID, let tasting = model.tastings[t],
            let f = tasting.flight(containing: p) {
+            // From the top each time, so tapping a few of these doesn't pile up pages.
             tab = .pick
+            path = NavigationPath()
+            path.append(Route.tastingsHome)
+            path.append(Route.tasting(t))
             path.append(Route.flight(t, f.id, focus: p))
         }
     }

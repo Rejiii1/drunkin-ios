@@ -159,37 +159,40 @@ struct NewTastingView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Tasting") {
-                    TextField("Name, e.g. Friday Bourbon Night", text: $title)
-                        .textInputAutocapitalization(.words)
-                    TextField("Place or date (optional)", text: $subtitle)
-                }
-                Section {
-                    TextField("Your name", text: $name)
-                        .textInputAutocapitalization(.words)
-                        .textContentType(.givenName)
-                } header: {
-                    Text("You")
-                } footer: {
-                    Text("This is how you'll show up to the table.")
-                }
-                Section("Start from") {
-                    ForEach(TastingTemplate.allCases) { t in
-                        Button {
-                            template = t
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(t.title).foregroundStyle(Theme.cream)
-                                    Text(t.blurb).font(.footnote).foregroundStyle(Theme.muted)
+                Group {
+                    Section("Tasting") {
+                        TextField("Name, e.g. Friday Bourbon Night", text: $title)
+                            .textInputAutocapitalization(.words)
+                        TextField("Place or date (optional)", text: $subtitle)
+                    }
+                    Section {
+                        TextField("Your name", text: $name)
+                            .textInputAutocapitalization(.words)
+                            .textContentType(.givenName)
+                    } header: {
+                        Text("You")
+                    } footer: {
+                        Text("This is how you'll show up to the table.")
+                    }
+                    Section("Start from") {
+                        ForEach(TastingTemplate.allCases) { t in
+                            Button {
+                                template = t
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(t.title).foregroundStyle(Theme.cream)
+                                        Text(t.blurb).font(.footnote).foregroundStyle(Theme.muted)
+                                    }
+                                    Spacer()
+                                    if template == t { Image(systemName: "checkmark").foregroundStyle(Theme.gold) }
                                 }
-                                Spacer()
-                                if template == t { Image(systemName: "checkmark").foregroundStyle(Theme.gold) }
                             }
+                            .accessibilityAddTraits(template == t ? .isSelected : [])
                         }
-                        .accessibilityAddTraits(template == t ? .isSelected : [])
                     }
                 }
+                .listRowBackground(Theme.card)
             }
             .screen()
             .navigationTitle("Host a tasting")

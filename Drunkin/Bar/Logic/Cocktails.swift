@@ -101,6 +101,9 @@ struct MenuItem: Hashable, Identifiable {
     var id: String { recipe.id }
 }
 
+/// A drink a bottle is good in, and why.
+typealias CocktailSuggestion = (recipe: Recipe, why: String, asBase: Bool, missing: [String])
+
 /// One bottle a drink pours from, and how much.
 struct MixPart: Hashable, Identifiable {
     /// "base", or the spec line's index, or "extra-<n>" for one you added.
@@ -300,6 +303,14 @@ enum Cocktails {
         return CocktailFit(entry: e, score: score, why: why.joined(separator: " · "), nice: nice, sealed: sealed)
     }
 
+    /// The live bottles for every ingredient that can stand on the shelf, so a
+    /// whole menu matches each ingredient against the shelf once.
+    private static func stock(_ live: [ShelfEntry]) -> [String: [ShelfEntry]] {
+        var out: [String: [ShelfEntry]] = [:]
+        for i in book.ingredients where i.shelf != nil { out[i.id] = shelfFor(i.id, live) }
+        return out
+    }
+
     static func bottles(for r: Recipe, _ entries: [ShelfEntry], limit: Int = 3) -> [CocktailFit] {
         Array(entries.compactMap { fit(r, $0) }.sorted { $0.score > $1.score }.prefix(limit))
     }
@@ -320,10 +331,11 @@ enum Cocktails {
     /// away, ranked by how well the best bottle suits them.
     static func menu(_ entries: [ShelfEntry], pantry: Set<String>, recipes: [Recipe], favorites: Set<String> = []) -> [MenuItem] {
         let live = entries.filter(isLive)
+        let stock = Self.stock(live)
         return recipes.map { r -> MenuItem in
             let b = bottles(for: r, live)
-            let miss = missing(r, pantry: pantry, entries: live)
-            let uses = shelfLines(r).compactMap { shelfFor($0.ingredient, live).first }
+            let miss = needs(r).filter { !pantry.contains($0) && (stock[$0] ?? []).isEmpty }
+            let uses = shelfLines(r).compactMap { stock[$0.ingredient]?.first }
             return MenuItem(recipe: r, bottles: b, missing: miss, uses: uses, ready: miss.isEmpty && !b.isEmpty)
         }
         .sorted { a, b in
@@ -339,12 +351,12 @@ enum Cocktails {
 
     /// Drinks this bottle is good in, best first: as the base, or as one of the
     /// other bottles in it (Aperol in a Paper Plane).
-    static func recipes(for entry: ShelfEntry, pantry: Set<String>, entries: [ShelfEntry], recipes: [Recipe], favorites: Set<String> = [], limit: Int = 6) -> [(recipe: Recipe, why: String, asBase: Bool, missing: [String])] {
+    static func recipes(for entry: ShelfEntry, pantry: Set<String>, entries: [ShelfEntry], recipes: [Recipe], favorites: Set<String> = [], limit: Int = 8) -> [CocktailSuggestion] {
         guard isLive(entry) else { return [] }
-        let live = entries.filter(isLive)
+        let stock = Self.stock(entries.filter(isLive))
         var out: [(recipe: Recipe, why: String, asBase: Bool, missing: [String], score: Double)] = []
         for r in recipes {
-            let miss = missing(r, pantry: pantry, entries: live)
+            let miss = needs(r).filter { !pantry.contains($0) && (stock[$0] ?? []).isEmpty }
             if let f = fit(r, entry) {
                 out.append((r, f.why, true, miss, f.score))
             } else if let line = shelfLines(r).first(where: { shelfMatches($0.ingredient, entry) }) {

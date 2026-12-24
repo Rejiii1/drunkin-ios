@@ -5,15 +5,6 @@ import UIKit
 /// its fill level, glass, label, neck band or foot band, tag, and closure
 /// (cap, cork, wax collar, cast figure), with the same material settings.
 enum BottleEntity {
-    struct Look: Hashable {
-        var exprID: String
-        var shape: String?
-        var liquid: String
-        var fill: Double
-        var empty: Bool
-        var dim: Bool = false
-    }
-
     static func color(_ hex: String?, _ fallback: UIColor = .white) -> UIColor {
         guard let hex, hex.hasPrefix("#"), hex.count == 7, let v = UInt32(hex.dropFirst(), radix: 16) else { return fallback }
         return UIColor(red: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
@@ -133,7 +124,6 @@ enum BottleEntity {
 
     // MARK: Build
 
-    /// A bottle entity, or nil when the bundle has no art for this whiskey.
     /// The art files a shelf bottle draws (label, band, tag, cap), for
     /// `BottleKit.prepare`.
     static func artFiles(exprID: String, batch: String?) -> [String] {
@@ -145,14 +135,22 @@ enum BottleEntity {
         return [art.label, art.band, art.tagKind == nil ? nil : art.tag, art.cap].compactMap { $0 }
     }
 
-    static func make(exprID: String, bottle: BottleValue?, batch: String? = nil, dim: Bool = false, detail: Bool = false) -> Entity? {
+    /// How full a bottle is drawn: what's written down for an open one.
+    static func drawnFill(_ b: BottleValue?) -> Double {
+        guard let b else { return 1 }
+        return b.status == .empty ? 0 : b.status == .sealed ? 1 : b.fill
+    }
+
+    /// A bottle entity, or nil when the bundle has no art for this whiskey.
+    /// `maxPixels`: the size its label art is drawn from; nil for full size.
+    static func make(exprID: String, bottle: BottleValue?, batch: String? = nil, dim: Bool = false, detail: Bool = false, maxPixels px: Int? = 512) -> Entity? {
         guard let man = BottleKit.manifest, var art = man.expressions[exprID], let s = BottleKit.shape(art.shape) else { return nil }
         if let batch, let b = art.batches?[batch] {
             art.label = b.label ?? art.label
             art.band = b.band ?? art.band
         }
         let empty = bottle?.status == .empty
-        let fill = empty ? 0 : bottle?.status == .sealed || bottle == nil ? 1 : (bottle?.fill ?? 0)
+        let fill = drawnFill(bottle)
         let root = Entity()
         root.name = "bottle:\(exprID)"
         // Draw order inside a bottle, as BottleModel.jsx's renderOrder: the
@@ -162,7 +160,6 @@ enum BottleEntity {
         // so it shows through the whiskey and glass in front of it.
         let darkBack = s.labelDarkBack ?? false
         let order: [String: Int32] = ["liquid": 1, "glass": 2, "label": 3, "band": s.labelCenterBack ? 0 : 3, "backInk": 0, "tag": 3, "cap": 4, "cork": 4, "collar": 4, "figure": 4]
-        let px = detail ? nil : 512
         func part(_ name: String, _ mesh: MeshResource?, _ mat: Material) {
             guard let mesh else { return }
             let e = ModelEntity(mesh: mesh, materials: [mat])

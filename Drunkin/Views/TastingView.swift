@@ -17,11 +17,8 @@ struct TastingView: View {
     var body: some View {
         if let t = model.tastings[tastingID] {
             content(t)
-                .onAppear {
-                    model.open(tastingID)
-                    UIApplication.shared.isIdleTimerDisabled = t.role == .host
-                }
-                .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+                .onAppear { model.open(tastingID) }
+                .keepsAwake(t.role == .host)
         } else {
             ContentUnavailableView("Tasting not found", systemImage: "wineglass")
                 .screen()
@@ -114,7 +111,7 @@ struct TastingView: View {
             guard let item else { return }
             Task {
                 if let data = try? await item.loadTransferable(type: Data.self), !model.setMyPhoto(t.id, imageData: data) {
-                    model.toast = Toast(text: "Couldn't use that photo. Try another one.")
+                    model.say("Couldn't use that photo. Try another one.")
                 }
                 photo = nil
             }
@@ -144,8 +141,7 @@ struct TastingView: View {
             TextField("Your name", text: $hostAgainName)
             Button("Create") {
                 let id = model.hostAgain(from: t, yourName: hostAgainName)
-                model.open(id)
-                dismiss()
+                model.openRequest = id
             }
             Button("Cancel", role: .cancel) {}
         } message: {

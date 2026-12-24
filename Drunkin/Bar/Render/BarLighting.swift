@@ -23,7 +23,10 @@ enum BarLighting {
         guard !loading else { return }
         loading = true
         Task {
-            guard let img = image(), let r = try? await EnvironmentResource(equirectangular: img) else { return }
+            guard let img = image(), let r = try? await EnvironmentResource(equirectangular: img) else {
+                loading = false
+                return
+            }
             resource = r
             waiting.forEach { $0(r) }
             waiting.removeAll()

@@ -117,7 +117,7 @@ struct LogDrinkSheet: View {
                     .listRowBackground(Theme.card)
             }
         } else {
-            catalogSection("Matches", PourLog.search(bar.data, query))
+            catalogSection("Matches", bar.catalogIndex.search(query, limit: 40))
             Section {
                 Button { Keyboard.hide(); creating = true } label: {
                     Label("Not listed? Add “\(query)”", systemImage: "plus.circle").foregroundStyle(Theme.amber)

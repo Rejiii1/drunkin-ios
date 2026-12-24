@@ -1,6 +1,7 @@
 import Foundation
 @preconcurrency import MultipeerConnectivity
 import Observation
+import SwiftUI
 
 struct Toast: Identifiable, Equatable {
     var id = UUID()
@@ -37,7 +38,7 @@ final class AppModel {
     let deviceID: UUID
     @ObservationIgnored let host = HostService()
     @ObservationIgnored let guest = GuestService()
-    @ObservationIgnored private let store: TastingStore
+    @ObservationIgnored private let writer: TastingWriter
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var guestSendWork: DispatchWorkItem?
 
@@ -47,7 +48,7 @@ final class AppModel {
     }
 
     init(store: TastingStore = .live(), defaults: UserDefaults = .standard) {
-        self.store = store
+        writer = TastingWriter(store: store)
         self.defaults = defaults
         ageConfirmed = defaults.bool(forKey: Keys.ageConfirmed)
         if let raw = defaults.string(forKey: Keys.deviceID), let id = UUID(uuidString: raw) {
@@ -60,6 +61,12 @@ final class AppModel {
         for t in store.loadAll() { tastings[t.id] = t }
         host.model = self
         guest.model = self
+        writer.onResult = { [weak self] ok in
+            MainActor.assumeIsolated {
+                let text = ok ? nil : "Couldn't save your tasting to this phone. Free up some storage and try again."
+                if self?.saveError != text { self?.saveError = text }
+            }
+        }
     }
 
     var sortedTastings: [Tasting] {
@@ -69,13 +76,11 @@ final class AppModel {
     // MARK: Persistence
 
     private func persist(_ t: Tasting) {
-        do {
-            try store.save(t)
-            saveError = nil
-        } catch {
-            saveError = "Couldn't save to this phone. Free up some storage and try again."
-        }
+        writer.save(t)
     }
+
+    /// Puts every waiting save on disk now: before the app can be closed.
+    func flush() { writer.flush() }
 
     /// Stores a tasting after a change and tells the table about it.
     func replaceTasting(_ t: Tasting) {
@@ -100,7 +105,7 @@ final class AppModel {
         let text = newly.count == 1
             ? "\(first.pour.name) revealed · table avg \(Results.fmt(stats.avg))"
             : "\(newly.count) pours revealed · \(first.pour.name) and more"
-        toast = Toast(text: text, tastingID: after.id, pourID: first.pour.id)
+        withAnimation { toast = Toast(text: text, tastingID: after.id, pourID: first.pour.id) }
     }
 
     // MARK: Creating and removing
@@ -140,7 +145,7 @@ final class AppModel {
         if host.tastingID == id { host.stop(notifyEnded: true) }
         if guest.autoRejoin == id { guest.autoRejoin = nil; guest.disconnect() }
         tastings[id] = nil
-        store.delete(id)
+        writer.delete(id)
         Keychain.remove(id.uuidString)
         if liveTastingID == id { liveTastingID = nil }
         refreshServices()
@@ -150,7 +155,7 @@ final class AppModel {
         host.stop(notifyEnded: true)
         guest.stop()
         tastings = [:]
-        store.deleteAll()
+        writer.deleteAll()
         Keychain.removeAll()
         liveTastingID = nil
     }
@@ -186,6 +191,7 @@ final class AppModel {
 
     func setActive(_ active: Bool) {
         isActive = active
+        if !active { flush() }
         refreshServices()
     }
 
@@ -214,7 +220,12 @@ final class AppModel {
 
     func nearbyChanged() { nearbyHosts = guest.nearby }
 
-    func hostNotice(_ text: String) { toast = Toast(text: text) }
+    /// A line at the bottom of the screen, with Undo when there's a way back.
+    func say(_ text: String, undo: (@MainActor () -> Void)? = nil) {
+        withAnimation { toast = Toast(text: text, undo: undo) }
+    }
+
+    func hostNotice(_ text: String) { say(text) }
 
     // MARK: Scoring (both roles)
 
@@ -300,13 +311,13 @@ final class AppModel {
             for (k, v) in cleanAvatars(a, roster: Set(t.tasters.map(\.id))) { t.avatars[k] = v }
             replaceTasting(t)
         case .notice(let text):
-            toast = Toast(text: Sanitize.line(text, max: 200))
+            say(Sanitize.line(text, max: 200))
         case .ended:
             guest.autoRejoin = nil
             guest.disconnect()
             Keychain.remove(tastingID.uuidString)
             update(tastingID) { $0.role = .archive }
-            toast = Toast(text: "The host closed this tasting. Your copy is saved.")
+            say("The host closed this tasting. Your copy is saved.")
             refreshServices()
         }
     }

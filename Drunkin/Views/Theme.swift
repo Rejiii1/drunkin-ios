@@ -57,6 +57,32 @@ extension View {
     }
 }
 
+/// Keeps the phone awake while any screen that asks for it is showing. Counted,
+/// because a pushed screen appears before the one under it goes.
+private struct KeepAwake: ViewModifier {
+    var on: Bool
+    @State private var held = false
+    @MainActor private static var holds = 0
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { hold(on) }
+            .onDisappear { hold(false) }
+            .onChange(of: on) { _, v in hold(v) }
+    }
+
+    private func hold(_ want: Bool) {
+        guard want != held else { return }
+        held = want
+        Self.holds += want ? 1 : -1
+        UIApplication.shared.isIdleTimerDisabled = Self.holds > 0
+    }
+}
+
+extension View {
+    func keepsAwake(_ on: Bool) -> some View { modifier(KeepAwake(on: on)) }
+}
+
 struct Eyebrow: View {
     var text: String
     init(_ text: String) { self.text = text }
@@ -124,7 +150,7 @@ struct AvatarView: View {
 
     var body: some View {
         Group {
-            if let data, let ui = UIImage(data: data) {
+            if let data, let ui = Self.image(data) {
                 Image(uiImage: ui).resizable().scaledToFill()
             } else {
                 Text(initials)
@@ -137,6 +163,22 @@ struct AvatarView: View {
         .frame(width: size, height: size)
         .clipShape(Circle())
         .accessibilityHidden(true)
+    }
+
+    /// Decoded once per photo: a table's rows and chips redraw with every score.
+    private static let images: NSCache<NSData, UIImage> = {
+        let c = NSCache<NSData, UIImage>()
+        c.countLimit = 200
+        return c
+    }()
+
+    private static func image(_ data: Data) -> UIImage? {
+        let key = data as NSData
+        if let have = images.object(forKey: key) { return have }
+        guard let raw = UIImage(data: data) else { return nil }
+        let ready = raw.preparingForDisplay() ?? raw
+        images.setObject(ready, forKey: key)
+        return ready
     }
 
     private var initials: String {

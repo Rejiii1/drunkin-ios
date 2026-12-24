@@ -9,7 +9,7 @@ struct PersonChip: View {
         Button(action: action) {
             Text(name)
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(on ? Color.black : (muted ? Theme.muted : Theme.cream))
+                .foregroundStyle(on ? Theme.onAmber : (muted ? Theme.muted : Theme.cream))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .background(on ? Theme.amber : Theme.cream.opacity(0.08), in: Capsule())
@@ -51,25 +51,34 @@ struct BottleEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Bottle") {
-                    Picker("Size", selection: $bottle.sizeML) {
-                        ForEach(Self.sizes, id: \.self) { Text(Flavor.sizeLabel($0)).tag($0) }
+                Group {
+                    Section("Bottle") {
+                        Picker("Size", selection: $bottle.sizeML) {
+                            ForEach(Self.sizes, id: \.self) { Text(Flavor.sizeLabel($0)).tag($0) }
+                        }
+                        Picker("Status", selection: $bottle.status) {
+                            ForEach(BottleState.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }
+                        if bottle.status == .open {
+                            VStack(alignment: .leading, spacing: 4) {
+                                LabeledContent("How full?") { Text("\(Int((bottle.fill * 100).rounded()))%").monospacedDigit().foregroundStyle(Theme.amber) }
+                                Slider(value: $bottle.fill, in: 0...1, step: 0.01).accessibilityLabel("Fill level")
+                            }
+                        }
                     }
-                    Picker("Status", selection: $bottle.status) {
-                        ForEach(BottleState.allCases, id: \.self) { Text($0.label).tag($0) }
+                    Section("Purchase") {
+                        Toggle("I know when I bought it", isOn: $hasPurchase)
+                        if hasPurchase { DatePicker("Bought", selection: $purchased, in: ...Date(), displayedComponents: .date) }
+                        TextField("Price paid", text: $priceText).keyboardType(.decimalPad)
+                        TextField("Store", text: $bottle.store)
+                    }
+                    if let b = Binding($batch) { BatchPickerSection(pick: b) }
+                    BottleOwnSection(expr: bar.data.expressionByID[bottle.expressionID], bottle: $bottle, figures: $figures)
+                    Section("Notes") {
+                        TextField("Notes", text: $bottle.notes, axis: .vertical).lineLimit(2...6)
                     }
                 }
-                Section("Purchase") {
-                    Toggle("I know when I bought it", isOn: $hasPurchase)
-                    if hasPurchase { DatePicker("Bought", selection: $purchased, in: ...Date(), displayedComponents: .date) }
-                    TextField("Price paid", text: $priceText).keyboardType(.decimalPad)
-                    TextField("Store", text: $bottle.store)
-                }
-                if let b = Binding($batch) { BatchPickerSection(pick: b) }
-                BottleOwnSection(expr: bar.data.expressionByID[bottle.expressionID], bottle: $bottle, figures: $figures)
-                Section("Notes") {
-                    TextField("Notes", text: $bottle.notes, axis: .vertical).lineLimit(2...6)
-                }
+                .listRowBackground(Theme.card)
             }
             .screen()
             .navigationTitle("Edit bottle")
@@ -81,8 +90,7 @@ struct BottleEditor: View {
                         var b = bottle
                         b.price = ExpressionEditor.number(priceText)
                         b.purchasedAt = hasPurchase ? purchased : nil
-                        if b.status == .open && b.openedAt == nil { b.openedAt = Date() }
-                        if b.status == .empty && b.killedAt == nil { b.killedAt = Date() }
+                        b.settle()
                         if !Self.sizes.contains(b.sizeML) { b.sizeML = 750 }
                         figures.apply(to: &b, expr: bar.data.expressionByID[b.expressionID])
                         Batches.apply(batch, to: &b, all: bar.data.expressions)
@@ -92,6 +100,11 @@ struct BottleEditor: View {
                         dismiss()
                     }
                 }
+            }
+            .onChange(of: bottle.status) { was, now in
+                // Back on the shelf from finished: start from something in it.
+                if now == .open && was != .open && bottle.fill <= 0 { bottle.fill = 0.5 }
+                if now == .sealed { bottle.fill = 1 }
             }
             .onAppear {
                 priceText = bottle.price.map { $0.formatted() } ?? ""
@@ -123,56 +136,59 @@ struct ExpressionEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Whiskey") {
-                    TextField("Brand", text: $brandName).textInputAutocapitalization(.words)
-                    TextField("Name", text: $expr.name).textInputAutocapitalization(.words)
-                    Picker("Style", selection: $expr.type) {
-                        ForEach(SpiritKind.allCases) { Text($0.label).tag($0.rawValue) }
+                Group {
+                    Section("Whiskey") {
+                        TextField("Brand", text: $brandName).textInputAutocapitalization(.words)
+                        TextField("Name", text: $expr.name).textInputAutocapitalization(.words)
+                        Picker("Style", selection: $expr.type) {
+                            ForEach(SpiritKind.allCases) { Text($0.label).tag($0.rawValue) }
+                        }
+                        TextField("Proof", text: $proofText).keyboardType(.decimalPad)
+                        TextField("Age in years (blank for NAS)", text: $ageText).keyboardType(.decimalPad)
+                        TextField("MSRP", text: $msrpText).keyboardType(.decimalPad)
                     }
-                    TextField("Proof", text: $proofText).keyboardType(.decimalPad)
-                    TextField("Age in years (blank for NAS)", text: $ageText).keyboardType(.decimalPad)
-                    TextField("MSRP", text: $msrpText).keyboardType(.decimalPad)
-                }
-                Section("Details") {
-                    TextField("Mash bill", text: bind(\.mashBill))
-                    TextField("Distillery", text: bind(\.distillery))
-                    TextField("Finish (e.g. port cask)", text: bind(\.finish))
-                    TextField("Batch", text: bind(\.batch))
-                }
-                Section("Tags") {
-                    ForEach(Flavor.tags, id: \.key) { t in
-                        Toggle(t.label, isOn: Binding(
-                            get: { expr.tags?.contains(t.key) ?? false },
-                            set: { on in
-                                var s = expr.tags ?? []
-                                s.removeAll { $0 == t.key }
-                                if on { s.append(t.key) }
-                                expr.tags = s.isEmpty ? nil : s
-                            }
-                        ))
+                    Section("Details") {
+                        TextField("Mash bill", text: bind(\.mashBill))
+                        TextField("Distillery", text: bind(\.distillery))
+                        TextField("Finish (e.g. port cask)", text: bind(\.finish))
+                        TextField("Batch", text: bind(\.batch))
                     }
-                }
-                Section("Flavor (0 to 5)") {
-                    ForEach(Flavor.axes.indices, id: \.self) { i in
-                        Stepper(value: Binding(get: { flavor[safe: i] ?? 2 }, set: { if i < flavor.count { flavor[i] = $0 } }), in: 0...5, step: 1) {
-                            HStack {
-                                Text(Flavor.axes[i].label)
-                                Spacer()
-                                Text((flavor[safe: i] ?? 2).formatted()).foregroundStyle(Theme.amber).monospacedDigit()
+                    Section("Tags") {
+                        ForEach(Flavor.tags, id: \.key) { t in
+                            Toggle(t.label, isOn: Binding(
+                                get: { expr.tags?.contains(t.key) ?? false },
+                                set: { on in
+                                    var s = expr.tags ?? []
+                                    s.removeAll { $0 == t.key }
+                                    if on { s.append(t.key) }
+                                    expr.tags = s.isEmpty ? nil : s
+                                }
+                            ))
+                        }
+                    }
+                    Section("Flavor (0 to 5)") {
+                        ForEach(Flavor.axes.indices, id: \.self) { i in
+                            Stepper(value: Binding(get: { flavor[safe: i] ?? 2 }, set: { if i < flavor.count { flavor[i] = $0 } }), in: 0...5, step: 1) {
+                                HStack {
+                                    Text(Flavor.axes[i].label)
+                                    Spacer()
+                                    Text((flavor[safe: i] ?? 2).formatted()).foregroundStyle(Theme.amber).monospacedDigit()
+                                }
                             }
                         }
                     }
-                }
-                Section("Your notes") {
-                    TextField("Nose", text: bind(\.myNose), axis: .vertical)
-                    TextField("Palate", text: bind(\.myPalate), axis: .vertical)
-                    TextField("Finish", text: bind(\.myFinish), axis: .vertical)
-                    TextField("Your take", text: bind(\.myTake), axis: .vertical)
-                    Picker("Buy again?", selection: Binding(get: { expr.buyAgain ?? "" }, set: { expr.buyAgain = $0.isEmpty ? nil : $0 })) {
-                        Text("Not sure yet").tag("")
-                        ForEach(Flavor.buyAgain, id: \.key) { Text($0.label).tag($0.key) }
+                    Section("Your notes") {
+                        TextField("Nose", text: bind(\.myNose), axis: .vertical)
+                        TextField("Palate", text: bind(\.myPalate), axis: .vertical)
+                        TextField("Finish", text: bind(\.myFinish), axis: .vertical)
+                        TextField("Your take", text: bind(\.myTake), axis: .vertical)
+                        Picker("Buy again?", selection: Binding(get: { expr.buyAgain ?? "" }, set: { expr.buyAgain = $0.isEmpty ? nil : $0 })) {
+                            Text("Not sure yet").tag("")
+                            ForEach(Flavor.buyAgain, id: \.key) { Text($0.label).tag($0.key) }
+                        }
                     }
                 }
+                .listRowBackground(Theme.card)
             }
             .screen()
             .navigationTitle(expr.name.isEmpty ? "New whiskey" : expr.name)
@@ -238,10 +254,15 @@ struct RefillSheet: View {
     private var sources: [BottleValue] {
         let live = bar.data.bottles.filter { $0.id != target.id && $0.status != .empty }
         if blend {
-            let q = search.lowercased()
-            return live.filter { $0.expressionID != target.expressionID }
-                .filter { q.isEmpty || bar.data.fullName(bar.data.expressionByID[$0.expressionID]).lowercased().contains(q) }
-                .sorted { bar.data.fullName(bar.data.expressionByID[$0.expressionID]) < bar.data.fullName(bar.data.expressionByID[$1.expressionID]) }
+            let words = CatalogIndex.words(search)
+            var rows: [(name: String, bottle: BottleValue)] = []
+            for b in live where b.expressionID != target.expressionID {
+                let name = bar.data.fullName(bar.data.expressionByID[b.expressionID])
+                let text = words.isEmpty ? "" : CatalogIndex.fold(name)
+                if words.allSatisfy({ text.contains($0) }) { rows.append((name, b)) }
+            }
+            rows.sort { a, b in a.name != b.name ? a.name < b.name : a.bottle.id < b.bottle.id }
+            return rows.map(\.bottle)
         }
         return live.filter { $0.expressionID == target.expressionID }
             .sorted { BarStore.levelOf($0) * Double($0.sizeML) > BarStore.levelOf($1) * Double($1.sizeML) }
@@ -279,6 +300,7 @@ struct RefillSheet: View {
                         }
                     }
                 }
+                .listRowBackground(Theme.card)
                 Section {
                     VStack(alignment: .leading) {
                         Text("What's in it now: \(Int((current * 100).rounded()))%")
@@ -297,6 +319,7 @@ struct RefillSheet: View {
                         Text("Nothing to move.")
                     }
                 }
+                .listRowBackground(Theme.card)
             }
             .screen()
             .navigationTitle(blend ? "Pour into it" : "Refill")

@@ -10,27 +10,89 @@ import UIKit
 /// antique mirror, lamp faces, and the additive glows as luminance-keyed
 /// transparent quads (RealityKit has no additive blending).
 enum RoomBuilder {
-    private static var textureCache: [String: TextureResource] = [:]
+    /// A room ready to stand up: its meshes and textures are already on the
+    /// GPU, so putting it on screen only makes entities.
+    struct Prepared {
+        struct Part {
+            var mesh: MeshResource
+            var tint: SIMD3<Float>?
+        }
 
-    static func build(_ s: RoomScene) -> Entity {
+        var look: Int
+        var geometries: [String: [Part]] = [:]
+        var textures: [String: TextureResource] = [:]
+    }
+
+    /// The room last prepared: its parts are used again when the next one has
+    /// the same ones (most of a rebuilt bar), and all of it when the bar comes
+    /// back on screen.
+    @MainActor private static var last: Prepared?
+
+    /// Reads the room's meshes and pictures and sends them to the GPU, off the
+    /// main thread: this was half a second in which nothing could move.
+    @MainActor static func prepare(_ s: RoomScene) async -> Prepared {
+        let old = last
+        if let old, old.look == s.look { return old }
+        var out = Prepared(look: s.look)
+        var geometries: [(id: String, split: Bool)] = []
+        for m in s.meshes where out.geometries[m.geometry] == nil {
+            out.geometries[m.geometry] = old?.geometries[m.geometry] ?? []
+            if old?.geometries[m.geometry] == nil { geometries.append((m.geometry, m.material.vertexColors)) }
+        }
+        var wanted = Set<TextureNeed>()
+        for m in s.meshes {
+            let mat = m.material
+            if let n = mat.normalMap, mat.type != "MeshBasicMaterial" { wanted.insert(TextureNeed(id: n, kind: .normal)) }
+            guard let map = mat.map else { continue }
+            wanted.insert(TextureNeed(id: map, kind: .color))
+            if mat.type == "MeshBasicMaterial" {
+                wanted.insert(TextureNeed(id: map, kind: mat.additive ? .luminance : .alpha))
+            } else if mat.transparent || mat.alphaTest > 0 {
+                wanted.insert(TextureNeed(id: map, kind: .alpha))
+            }
+        }
+        var textures: [TextureNeed] = []
+        for w in wanted {
+            if let t = old?.textures[w.key] { out.textures[w.key] = t } else { textures.append(w) }
+        }
+        let meshJobs = geometries, textureJobs = textures
+        async let meshes = loadMeshes(s, meshJobs)
+        async let pictures = loadTextures(s, textureJobs)
+        for (id, parts) in await meshes { out.geometries[id] = parts }
+        for (key, t) in await pictures { out.textures[key] = t }
+        last = out
+        return out
+    }
+
+    private static func loadMeshes(_ s: RoomScene, _ jobs: [(id: String, split: Bool)]) async -> [(String, [Prepared.Part])] {
+        await Parallel.map(jobs) { job -> (String, [Prepared.Part])? in
+            guard let g = s.geometries[job.id] else { return nil }
+            var parts: [Prepared.Part] = []
+            for (d, tint) in descriptors(g, name: job.id, splitByColor: job.split) {
+                if let m = try? await MeshResource(from: [d]) { parts.append(Prepared.Part(mesh: m, tint: tint)) }
+            }
+            return (job.id, parts)
+        }
+    }
+
+    private static func loadTextures(_ s: RoomScene, _ jobs: [TextureNeed]) async -> [(String, TextureResource)] {
+        await Parallel.map(jobs) { job -> (String, TextureResource)? in
+            guard let t = s.textures[job.id], let img = image(t, job.kind),
+                  let r = try? await TextureResource(image: img, withName: nil, options: .init(semantic: job.kind.semantic)) else { return nil }
+            return (job.key, r)
+        }
+    }
+
+    @MainActor static func build(_ s: RoomScene, _ ready: Prepared) -> Entity {
         let root = Entity()
         root.name = "room"
-        var meshCache: [String: [(MeshResource, SIMD3<Float>?)]] = [:]
         // The web app orders the room's see-through layers (glows behind the
         // cabinet, washes, glass) by renderOrder; without a fixed order RealityKit
         // re-sorts overlapping planes each frame and they flicker as dark squares.
         let group = ModelSortGroup(depthPass: nil)
         for (n, m) in s.meshes.enumerated() {
-            guard let g = s.geometries[m.geometry] else { continue }
-            let parts: [(MeshResource, SIMD3<Float>?)]
-            if let cached = meshCache[m.geometry] {
-                parts = cached
-            } else {
-                parts = meshes(g, name: m.geometry, splitByColor: m.material.vertexColors)
-                meshCache[m.geometry] = parts
-            }
-            for (mesh, tint) in parts {
-                let e = ModelEntity(mesh: mesh, materials: [material(m.material, s, tint: tint)])
+            for part in ready.geometries[m.geometry] ?? [] {
+                let e = ModelEntity(mesh: part.mesh, materials: [material(m.material, ready, tint: part.tint)])
                 e.transform = Transform(matrix: matrix(m.matrix))
                 if m.material.transparent || m.material.additive {
                     e.components.set(ModelSortGroupComponent(group: group, order: Int32(m.renderOrder * 1000 + n)))
@@ -38,7 +100,7 @@ enum RoomBuilder {
                 root.addChild(e)
             }
         }
-        for l in s.lights where l.kind == "point" {
+        for l in s.lights where l.kind == "point" && l.position.count == 3 {
             let p = PointLight()
             p.light.color = BottleEntity.color(l.color, .orange)
             // three.js candela-ish units → RealityKit lumens, tuned by eye.
@@ -81,7 +143,7 @@ enum RoomBuilder {
 
     /// One mesh, or one per vertex colour (RealityKit materials can't read
     /// vertex colours; the decor's few colours become a tint each).
-    static func meshes(_ g: RoomScene.Geometry, name: String, splitByColor: Bool) -> [(MeshResource, SIMD3<Float>?)] {
+    static func descriptors(_ g: RoomScene.Geometry, name: String, splitByColor: Bool) -> [(MeshDescriptor, SIMD3<Float>?)] {
         let p = floats(g.position), n = floats(g.normal), t = floats(g.uv), c = floats(g.color)
         let count = g.count
         guard p.count >= count * 3 else { return [] }
@@ -91,17 +153,17 @@ enum RoomBuilder {
         let nor = n.count >= count * 3 ? (0..<count).map { SIMD3(n[$0 * 3], n[$0 * 3 + 1], n[$0 * 3 + 2]) } : nil
         let uv = t.count >= count * 2 ? (0..<count).map { SIMD2(t[$0 * 2], t[$0 * 2 + 1]) } : nil
 
-        func resource(_ indices: [UInt32], _ label: String) -> MeshResource? {
+        func whole(_ indices: [UInt32], _ label: String) -> MeshDescriptor {
             var d = MeshDescriptor(name: label)
             d.positions = MeshBuffers.Positions(pos)
             if let nor { d.normals = MeshBuffers.Normals(nor) }
             if let uv { d.textureCoordinates = MeshBuffers.TextureCoordinates(uv) }
             d.primitives = .triangles(indices)
-            return try? MeshResource.generate(from: [d])
+            return d
         }
 
         guard splitByColor, g.colorSize >= 3, c.count >= count * g.colorSize else {
-            return resource(idx, name).map { [($0, nil)] } ?? []
+            return [(whole(idx, name), nil)]
         }
         var groups: [SIMD3<Int>: [UInt32]] = [:]
         var i = 0
@@ -112,7 +174,7 @@ enum RoomBuilder {
             i += 3
         }
         // Each colour gets only its own vertices (not a copy of the whole mesh).
-        return groups.compactMap { key, list in
+        return groups.map { key, list in
             var remap = [UInt32: UInt32]()
             var gp: [SIMD3<Float>] = [], gn: [SIMD3<Float>] = [], gt: [SIMD2<Float>] = []
             let local: [UInt32] = list.map { v in
@@ -129,11 +191,11 @@ enum RoomBuilder {
             if !gn.isEmpty { d.normals = MeshBuffers.Normals(gn) }
             if !gt.isEmpty { d.textureCoordinates = MeshBuffers.TextureCoordinates(gt) }
             d.primitives = .triangles(local)
-            return (try? MeshResource.generate(from: [d])).map { ($0, SIMD3(Float(key.x) / 31, Float(key.y) / 31, Float(key.z) / 31)) }
+            return (d, SIMD3(Float(key.x) / 31, Float(key.y) / 31, Float(key.z) / 31))
         }
     }
 
-    static func material(_ m: RoomScene.Material, _ s: RoomScene, tint: SIMD3<Float>?) -> Material {
+    @MainActor static func material(_ m: RoomScene.Material, _ s: Prepared, tint: SIMD3<Float>?) -> Material {
         var color = BottleEntity.color(m.color, .white)
         if let tint {
             var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
@@ -153,7 +215,7 @@ enum RoomBuilder {
             } else if m.transparent || m.opacity < 1 {
                 u.blending = .transparent(opacity: .init(floatLiteral: m.opacity))
             }
-            if #available(iOS 18.0, *) { u.faceCulling = m.doubleSided ? .none : (m.backSide ? .front : .back) }
+            u.faceCulling = m.doubleSided ? .none : (m.backSide ? .front : .back)
             return u
         }
         var p = PhysicallyBasedMaterial()
@@ -185,29 +247,35 @@ enum RoomBuilder {
         return p
     }
 
-    enum TexKind: String { case color, alpha, luminance, normal }
+    enum TexKind: String {
+        case color, alpha, luminance, normal
+        var semantic: TextureResource.Semantic { self == .color ? .color : self == .normal ? .normal : .raw }
+    }
 
-    static func texture(_ id: String, _ s: RoomScene, _ kind: TexKind) -> TextureResource? {
-        let key = "\(id)|\(kind.rawValue)"
-        if let t = textureCache[key] { return t }
-        guard let t = s.textures[id], let comma = t.url.firstIndex(of: ","),
+    struct TextureNeed: Hashable {
+        var id: String
+        var kind: TexKind
+        var key: String { "\(id)|\(kind.rawValue)" }
+    }
+
+    static func texture(_ id: String, _ ready: Prepared, _ kind: TexKind) -> TextureResource? {
+        ready.textures[TextureNeed(id: id, kind: kind).key]
+    }
+
+    /// The picture a texture is made from: decoded, tiled, or turned into a mask.
+    private static func image(_ t: RoomScene.Texture, _ kind: TexKind) -> CGImage? {
+        guard let comma = t.url.firstIndex(of: ","),
               let data = Data(base64Encoded: String(t.url[t.url.index(after: comma)...])),
               let src = CGImageSourceCreateWithData(data as CFData, nil),
               var img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
         if t.wrap, t.repeat_.count == 2, t.repeat_[0] > 1.01 || t.repeat_[1] > 1.01, let tiled = tile(img, Int(t.repeat_[0].rounded()), Int(t.repeat_[1].rounded())) {
             img = tiled
         }
-        let out: CGImage?
         switch kind {
-        case .color, .normal: out = img
-        case .alpha: out = TextureMask.alpha(of: img)
-        case .luminance: out = TextureMask.luminance(of: img)
+        case .color, .normal: return img
+        case .alpha: return TextureMask.alpha(of: img)
+        case .luminance: return TextureMask.luminance(of: img)
         }
-        guard let out else { return nil }
-        let semantic: TextureResource.Semantic = kind == .color ? .color : kind == .normal ? .normal : .raw
-        guard let tex = try? TextureResource.generate(from: out, options: .init(semantic: semantic)) else { return nil }
-        textureCache[key] = tex
-        return tex
     }
 
     /// RealityKit has no texture repeat on a material; bake it in.

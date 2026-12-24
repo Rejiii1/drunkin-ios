@@ -10,6 +10,42 @@ struct LogTab: View {
     @State private var picking = false
     @State private var pourFor: ShelfEntry?
     @State private var editing: PourValue?
+    @State private var log = Memo<LogKey, LogPage>()
+    @State private var around = Memo<LogKey, LogExtras>()
+
+    private struct LogKey: Equatable {
+        var revision: Int
+        var search = ""
+        var filter: PourLog.Filter?
+        var recipes = 0
+        var tonight: Date?
+    }
+
+    private struct LogPage {
+        var empty: Bool
+        var nights: [PourLog.Night]
+    }
+
+    private struct LogExtras {
+        var calendar: [PourLog.Cell]
+        var lately: [ShelfEntry]
+        var filters: [(filter: PourLog.Filter, label: String)]
+    }
+
+    private func page() -> LogPage {
+        log(LogKey(revision: bar.data.revision, search: search, filter: filter, recipes: bar.customCocktails.count)) {
+            let rows = PourLog.rows(bar.data, query: search, filter: filter, custom: bar.customCocktails)
+            return LogPage(empty: rows.isEmpty, nights: PourLog.nights(rows))
+        }
+    }
+
+    private func extras() -> LogExtras {
+        around(LogKey(revision: bar.data.revision, tonight: PourLog.night(Date()))) {
+            LogExtras(calendar: PourLog.calendar(bar.data, weeks: NightCalendar.weeks),
+                      lately: PourLog.lately(bar.data, shelf: bar.shelf, limit: 10),
+                      filters: PourLog.filters(bar.data))
+        }
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -36,18 +72,18 @@ struct LogTab: View {
 
     private func list(_ proxy: ScrollViewProxy) -> some View {
         let searching = !search.trimmingCharacters(in: .whitespaces).isEmpty
-        let rows = PourLog.rows(bar.data, query: search, filter: filter, custom: bar.customCocktails)
-        let nights = PourLog.nights(rows)
+        let page = page(), extras = extras()
+        let nights = page.nights
         return List {
-            if !searching { logSection }
+            if !searching { logSection(extras.lately) }
             if bar.data.pours.isEmpty {
-                Section { Text("Nothing logged yet. Rate what you pour and keep notes, and every night shows up here.").foregroundStyle(Theme.muted) }
-                    .listRowBackground(Theme.card)
+                EmptyNote(icon: "wineglass", title: "Nothing logged yet",
+                          text: "Rate what you pour and keep notes, and every night shows up here.")
             } else {
                 Section {
-                    filterChips
+                    filterChips(extras.filters)
                     if !searching && filter == nil {
-                        NightCalendar(cells: PourLog.calendar(bar.data, weeks: NightCalendar.weeks)) { day in
+                        NightCalendar(cells: extras.calendar) { day in
                             guard let first = nights.first(where: { $0.day == day })?.pours.first else { return }
                             withAnimation { proxy.scrollTo(first.id, anchor: .center) }
                         }
@@ -56,7 +92,7 @@ struct LogTab: View {
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
-                if rows.isEmpty {
+                if page.empty {
                     Section { Text("Nothing in your log matches.").foregroundStyle(Theme.muted) }
                         .listRowBackground(Theme.card)
                 }
@@ -74,6 +110,13 @@ struct LogTab: View {
 
     private func row(_ p: PourValue) -> some View {
         Button { editing = p } label: { PourRow(pour: p) }
+            .contextMenu {
+                Button { editing = p } label: { Label("Edit", systemImage: "pencil") }
+                if !bar.bottlesToLogAgain(p).isEmpty {
+                    Button { model.logAgain(p, in: bar) } label: { Label("Log again", systemImage: "arrow.counterclockwise") }
+                }
+                Button(role: .destructive) { model.deletePour(p, in: bar) } label: { Label("Delete", systemImage: "trash") }
+            }
             .swipeActions(edge: .trailing) {
                 Button("Delete", role: .destructive) { model.deletePour(p, in: bar) }
             }
@@ -85,9 +128,8 @@ struct LogTab: View {
     }
 
     /// The way in: a button, and the bottles you reach for one tap from their pour.
-    private var logSection: some View {
-        let lately = PourLog.lately(bar.data, shelf: bar.shelf, limit: 10)
-        return Section {
+    private func logSection(_ lately: [ShelfEntry]) -> some View {
+        Section {
             VStack(alignment: .leading, spacing: 14) {
                 Button { picking = true } label: { Label("Log a drink", systemImage: "wineglass") }
                     .buttonStyle(.primary)
@@ -113,10 +155,10 @@ struct LogTab: View {
         .listRowInsets(EdgeInsets())
     }
 
-    private var filterChips: some View {
+    private func filterChips(_ filters: [(filter: PourLog.Filter, label: String)]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(PourLog.filters(bar.data), id: \.filter) { f in
+                ForEach(filters, id: \.filter) { f in
                     PersonChip(name: f.label, on: filter == f.filter) { filter = filter == f.filter ? nil : f.filter }
                 }
             }

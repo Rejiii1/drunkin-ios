@@ -77,12 +77,13 @@ enum PourLog {
             let person = p.personID.flatMap { id in data.people.first { $0.id == id }?.name } ?? ""
             let style = Flavor.styles.first { $0.key == p.style }?.label ?? ""
             let hay = (bottles + p.tags + [person, p.place, p.notes, style, Cocktails.name(of: p.cocktail, custom: custom)])
-                .joined(separator: " ").lowercased()
-            return words.allSatisfy { hay.contains($0) }
+                .joined(separator: " ")
+            let text = CatalogIndex.fold(hay)
+            return words.allSatisfy { text.contains($0) }
         }
     }
 
-    private static func words(_ q: String) -> [Substring] { q.lowercased().split(whereSeparator: \.isWhitespace) }
+    private static func words(_ q: String) -> [String] { CatalogIndex.words(q) }
 
     // MARK: Calendar
 
@@ -148,23 +149,6 @@ enum PourLog {
             if out.count == limit { break }
         }
         return out
-    }
-
-    /// Any whiskey in the catalog; one released in batches comes before its batches.
-    static func search(_ data: BarData, _ query: String, limit: Int = 40) -> [ExpressionInfo] {
-        let words = Self.words(query)
-        guard !words.isEmpty else { return [] }
-        let hits = data.expressions
-            .map { (e: $0, name: data.fullName($0)) }
-            .filter { x in
-                let hay = "\(x.name) \(x.e.batch ?? "") \(Batches.code(x.e.batch))".lowercased()
-                return words.allSatisfy { hay.contains($0) }
-            }
-            .sorted { a, b in
-                let la = Batches.isListed(a.e), lb = Batches.isListed(b.e)
-                return la != lb ? la : a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
-            }
-        return hits.prefix(limit).map(\.e)
     }
 
     /// The size you last poured of this whiskey straight. A cocktail's measure or

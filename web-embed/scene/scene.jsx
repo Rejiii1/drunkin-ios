@@ -4,7 +4,7 @@
 // (Room.jsx, Showcase.jsx, Decor.jsx) into a three.js scene once, and
 // serialises its meshes, materials, textures and lights. It never draws a
 // frame; the app draws everything with RealityKit, bottles included.
-import { Suspense } from 'react';
+import { Suspense, useEffect } from 'react';
 import { createRoot, _roots, extend } from '@react-three/fiber';
 import * as THREE from 'three';
 import '../../src/index.css';
@@ -146,6 +146,22 @@ function PlanThen({ placed, secs, decor, company, stoppers, children }) {
   return children(plan);
 }
 
+// Mounts with everything beside it, so it says when nothing in the room is still loading.
+function Settled({ done }) {
+  useEffect(done, []);
+  return null;
+}
+
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function meshCount(scene) {
+  let n = 0;
+  scene.traverse((o) => { if (o.isMesh) n++; });
+  return n;
+}
+
+let runs = 0;
+
 async function compile({ data, arrange: by = 'company', decor = 'some', showcases: showcasesOn = true }) {
   for (let i = 0; i < 100 && !labelFontsReady(); i++) await new Promise((r) => setTimeout(r, 50));
   const d = splitPours(data);
@@ -157,18 +173,26 @@ async function compile({ data, arrange: by = 'company', decor = 'some', showcase
   // On the company shelves a held bottle can be moved among its company's bottles (web app: onReorder).
   const { placed, secs, width } = layout(stackShowcases(sections), bunker, derived.deadSoldiers, company);
   const letters = String(data.settings?.blantonsLetters || '');
-  await new Promise((done) => {
+  await new Promise((done, fail) => {
+    const late = setTimeout(() => fail(new Error('the room never finished loading')), 15000);
     root.render(
-      <Suspense fallback={null}>
+      <Suspense key={++runs} fallback={null}>
         <PlanThen placed={placed} secs={secs} decor={decor} company={company} stoppers={letters}>
           {(plan) => <Room3 secs={secs} width={width} plan={plan} />}
         </PlanThen>
+        <Settled done={() => { clearTimeout(late); done(); }} />
       </Suspense>
     );
-    // Let lazy decor meshes and fonts settle.
-    setTimeout(done, 600);
   });
   const scene = _roots.get(canvas).store.getState().scene;
+  // Pieces with loading of their own (nested Suspense, effects) land just after:
+  // wait until the room stops growing.
+  for (let i = 0, same = 0, n = -1; i < 60 && same < 3; i++) {
+    await pause(40);
+    const now = meshCount(scene);
+    same = now === n ? same + 1 : 0;
+    n = now;
+  }
   const out = sceneOut(scene);
   return {
     ...out,

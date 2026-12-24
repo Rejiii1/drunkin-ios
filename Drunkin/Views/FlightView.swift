@@ -48,6 +48,7 @@ struct FlightView: View {
             }
             .screen()
             .navigationBarTitleDisplayMode(.inline)
+            .keepsAwake(t.role != .archive)
         } else {
             ContentUnavailableView("This flight isn't on the menu anymore", systemImage: "wineglass").screen()
         }
@@ -91,10 +92,12 @@ struct PourCard: View {
     var tasting: Tasting
     var pour: Pour
     var label: String
-    @State private var notesOpen = false
+    /// Whether you opened or closed the notes box; nil leaves it to whether there are any.
+    @State private var notesOpen: Bool?
 
     var body: some View {
         let entry = tasting.myEntry(pour.id)
+        let showNotes = notesOpen ?? (entry?.notes.isEmpty == false)
         let locked = tasting.isLocked(pour.id)
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
@@ -171,7 +174,7 @@ struct PourCard: View {
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(entry?.water == true ? .isSelected : [])
                         Button {
-                            notesOpen.toggle()
+                            withAnimation(.snappy) { notesOpen = !showNotes }
                         } label: {
                             Label(entry?.notes.isEmpty == false ? "Your notes" : "Notes", systemImage: "pencil")
                                 .frame(maxWidth: .infinity, minHeight: 44)
@@ -181,8 +184,8 @@ struct PourCard: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    if notesOpen || entry?.notes.isEmpty == false {
-                        NotesField(tastingID: tasting.id, pourID: pour.id, initial: entry?.notes ?? "")
+                    if showNotes {
+                        NotesField(tastingID: tasting.id, pourID: pour.id, saved: entry?.notes ?? "") { notesOpen = true }
                     }
                     TableStatusView(tasting: tasting, pour: pour)
                 }
@@ -197,30 +200,51 @@ struct PourCard: View {
     }
 }
 
+/// Your notes on a pour, saved as you pause and whenever the box goes away.
 struct NotesField: View {
     @Environment(AppModel.self) private var model
     var tastingID: UUID
     var pourID: UUID
-    var initial: String
-    @State private var text = ""
-    @State private var loaded = false
+    var saved: String
+    /// Keeps the box up while it's being typed in, even once it's emptied.
+    var onEdit: () -> Void
+    @State private var text: String
+    @FocusState private var focused: Bool
+
+    init(tastingID: UUID, pourID: UUID, saved: String, onEdit: @escaping () -> Void) {
+        self.tastingID = tastingID
+        self.pourID = pourID
+        self.saved = saved
+        self.onEdit = onEdit
+        _text = State(initialValue: saved)
+    }
 
     var body: some View {
         TextField("What did you actually taste?", text: $text, axis: .vertical)
             .lineLimit(3...8)
+            .focused($focused)
             .padding(12)
             .background(Theme.night, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
-            .onAppear {
-                if !loaded { text = initial; loaded = true }
-            }
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(focused ? Theme.gold.opacity(0.6) : Theme.line))
             .task(id: text) {
-                guard loaded, text != initial else { return }
+                guard text != saved else { return }
                 try? await Task.sleep(for: .milliseconds(600))
-                guard !Task.isCancelled else { return }
-                let value = String(text.prefix(Limits.longText))
-                model.edit(tastingID, pour: pourID) { $0.notes = value }
+                if !Task.isCancelled { save() }
             }
+            .onChange(of: focused) { _, now in
+                if now { onEdit() } else { save() }
+            }
+            // A cleared score sheet, or notes that came back from the host.
+            .onChange(of: saved) { _, now in
+                if !focused && now != text { text = now }
+            }
+            .onDisappear { save() }
+    }
+
+    private func save() {
+        let value = String(text.prefix(Limits.longText))
+        guard value != model.tastings[tastingID]?.myEntry(pourID)?.notes ?? "" else { return }
+        model.edit(tastingID, pour: pourID) { $0.notes = value }
     }
 }
 

@@ -3,10 +3,11 @@ import UniformTypeIdentifiers
 
 struct MoreTab: View {
     @Environment(BarStore.self) private var bar
+    @State private var progress = Memo<Int, [Collections.Progress]>()
 
     var body: some View {
         NavigationStack {
-            let cols = Collections.progress(bar.data)
+            let cols = progress(bar.data.revision) { Collections.progress(bar.data) }
             List {
                 Section {
                     link(.cocktails, "Cocktails", "wineglass", "Recipes from your shelf and pantry")
@@ -16,11 +17,14 @@ struct MoreTab: View {
                 }
                 .listRowBackground(Theme.card)
                 Section("Your data") {
-                    link(.importWeb, "Import from the web app", "square.and.arrow.down", "Bring over your shelf, log and hunt list")
-                    if let data = try? bar.exportData() {
-                        ShareLink(item: BarExport(data: data), preview: SharePreview("Drunkin export")) {
-                            Label("Export everything", systemImage: "square.and.arrow.up")
-                        }
+                    link(.importWeb, "Import", "square.and.arrow.down", "A backup from this app, or an export from the web app")
+                    ShareLink(item: BarExport(store: bar), preview: SharePreview("Drunkin backup")) {
+                        Label {
+                            VStack(alignment: .leading) {
+                                Text("Back up everything").foregroundStyle(Theme.cream)
+                                Text("One file: bottles, photos, log, hunt list, recipes").font(.caption).foregroundStyle(Theme.muted)
+                            }
+                        } icon: { Image(systemName: "square.and.arrow.up").foregroundStyle(Theme.amber) }
                     }
                     Label(bar.syncsWithICloud ? "Syncing with your iCloud" : "Not syncing: sign in to iCloud to keep your bar on all your devices",
                           systemImage: bar.syncsWithICloud ? "icloud" : "icloud.slash")
@@ -29,11 +33,14 @@ struct MoreTab: View {
                 }
                 .listRowBackground(Theme.card)
                 Section {
-                    NavigationLink { BarSettingsView() } label: { Label("Bar settings", systemImage: "slider.horizontal.3") }
-                }
-                .listRowBackground(Theme.card)
-                Section {
-                    NavigationLink { SettingsView() } label: { Label("Settings", systemImage: "gearshape") }
+                    NavigationLink { SettingsView() } label: {
+                        Label {
+                            VStack(alignment: .leading) {
+                                Text("Settings").foregroundStyle(Theme.cream)
+                                Text("3D bar, default pour, people, privacy, help").font(.caption).foregroundStyle(Theme.muted)
+                            }
+                        } icon: { Image(systemName: "gearshape").foregroundStyle(Theme.amber) }
+                    }
                 }
                 .listRowBackground(Theme.card)
             }
@@ -88,6 +95,17 @@ enum Collections {
 
 struct CollectionsView: View {
     @Environment(BarStore.self) private var bar
+    @Environment(AppModel.self) private var model
+
+    @ViewBuilder private func huntButton(_ it: Collections.Item, in c: Collections.Progress) -> some View {
+        if !it.owned && !it.wished {
+            Button {
+                let w = WishValue(expressionID: it.expr.id, priority: c.info.id == "btac" ? .unicorn : .want, createdAt: Date())
+                bar.save(w)
+                model.say("\(it.expr.name) is on your hunt list") { bar.deleteWish(w.id) }
+            } label: { Label("Hunt", systemImage: "scope") }
+        }
+    }
 
     var body: some View {
         List {
@@ -123,14 +141,8 @@ struct CollectionsView: View {
                                 Text(it.expr.name).foregroundStyle(it.owned ? Theme.cream : Theme.muted)
                             }
                         }
-                        .swipeActions {
-                            if !it.owned && !it.wished {
-                                Button("Hunt") {
-                                    bar.save(WishValue(expressionID: it.expr.id, priority: c.info.id == "btac" ? .unicorn : .want, createdAt: Date()))
-                                }
-                                .tint(Theme.amber)
-                            }
-                        }
+                        .swipeActions { huntButton(it, in: c).tint(Theme.amber) }
+                        .contextMenu { huntButton(it, in: c) }
                     }
                 } header: {
                     HStack {
@@ -155,7 +167,7 @@ struct DeadSoldiersView: View {
     var body: some View {
         List {
             if bar.shelf.deadSoldiers.isEmpty && bar.shelf.departed.isEmpty {
-                Text("Finished bottles end up here.").foregroundStyle(Theme.muted).listRowBackground(Theme.card)
+                EmptyNote(icon: "flag.checkered", title: "No fallen yet", text: "Bottles you finish, gift, trade or sell end up here, with how long they lasted.")
             }
             if !bar.shelf.deadSoldiers.isEmpty {
                 Section("Finished") { ForEach(bar.shelf.deadSoldiers) { row($0) } }.listRowBackground(Theme.card)
@@ -197,10 +209,22 @@ struct DeadSoldiersView: View {
 
 struct InsightsView: View {
     @Environment(BarStore.self) private var bar
+    @State private var memo = Memo<Int, Insights.Result>()
 
     var body: some View {
-        let i = Insights.compute(bar.data, shelf: bar.shelf)
+        let i = memo(bar.data.revision) { Insights.compute(bar.data, shelf: bar.shelf) }
         List {
+            if i.bottles == 0 && i.tastings == 0 {
+                EmptyNote(icon: "chart.bar", title: "Nothing to show yet", text: "Add bottles and rate what you pour, and your taste takes shape here.")
+            } else { sections(i) }
+        }
+        .listStyle(.insetGrouped)
+        .screen()
+        .navigationTitle("Insights")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder private func sections(_ i: Insights.Result) -> some View {
             Section {
                 HStack {
                     stat("\(i.bottles)", "bottles on the shelf")
@@ -240,11 +264,6 @@ struct InsightsView: View {
                 }
             }
             .listRowBackground(Theme.card)
-        }
-        .listStyle(.insetGrouped)
-        .screen()
-        .navigationTitle("Insights")
-        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func stat(_ v: String, _ label: String) -> some View {
@@ -281,13 +300,13 @@ enum Insights {
             guard let rating = s.rating, let e = data.expressionByID[k] else { return nil }
             return (e, rating)
         }
-        .sorted { $0.1 > $1.1 }
+        .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.id < $1.0.id }
         .prefix(5)
         .map { $0 }
         let open = shelf.entries.filter { $0.front.status == .open }.map(\.expr.flavorValues)
         r.fingerprint = (0..<Flavor.axes.count).map { i in open.isEmpty ? 0 : open.map { $0[i] }.reduce(0, +) / Double(open.count) }
         let byType = Dictionary(grouping: shelf.entries, by: { $0.expr.kind.label }).mapValues(\.count)
-        r.byType = byType.sorted { $0.value > $1.value }.map { ($0.key, $0.value) }
+        r.byType = byType.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map { ($0.key, $0.value) }
         return r
     }
 }
@@ -296,16 +315,25 @@ struct ImportWebView: View {
     @Environment(BarStore.self) private var bar
     @State private var picking = false
     @State private var result: String?
+    @State private var failed = false
     @State private var busy = false
 
     var body: some View {
         List {
             Section {
-                Text("In the Drunkin web app, open More → Settings and download the export (the .zip brings your bottle photos too; the .json works without them). Then pick it here from Files. Your bottles, tasting log, hunt list, flights, collections and edits come over. Importing the same file again updates instead of duplicating.")
+                Text("Pick a backup made with Back up everything, or an export from the Drunkin web app (More → Settings there; the .zip brings your bottle photos too). Your bottles, tasting log, hunt list, flights, collections and edits come over. Importing the same file again updates instead of duplicating.")
                     .foregroundStyle(Theme.muted)
-                Button { picking = true } label: { Label("Choose export file", systemImage: "doc") }
+                Button { picking = true } label: { Label("Choose a file", systemImage: "doc") }
                     .disabled(busy)
-                if let result { Text(result).foregroundStyle(Theme.cream) }
+                if busy {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Importing…").foregroundStyle(Theme.muted)
+                    }
+                } else if let result {
+                    Label(result, systemImage: failed ? "exclamationmark.triangle" : "checkmark.circle")
+                        .foregroundStyle(failed ? Theme.alert : Theme.cream)
+                }
             }
             .listRowBackground(Theme.card)
         }
@@ -314,30 +342,49 @@ struct ImportWebView: View {
         .navigationTitle("Import")
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $picking, allowedContentTypes: [.json, .zip]) { r in
-            guard case .success(let url) = r else { return }
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            busy = true
-            defer { busy = false }
-            do {
-                let s = try bar.importAny(Data(contentsOf: url))
-                result = "Imported \(s.bottles) bottles, \(s.pours) pours, \(s.wishes) hunt entries and \(s.flights) flights." + (s.skipped > 0 ? " \(s.skipped) entries couldn't be read and were skipped." : "")
-            } catch {
-                result = (error as? LocalizedError)?.errorDescription ?? "Couldn't read that file."
+            switch r {
+            case .success(let url): Task { await load(url) }
+            case .failure: finish("Couldn't open that file.", failed: true)
             }
         }
     }
+
+    private func load(_ url: URL) async {
+        busy = true
+        // Reading a big export can take a moment, so it doesn't hold up the screen.
+        let data = await Task.detached(priority: .userInitiated) { () -> Data? in
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            return try? Data(contentsOf: url)
+        }.value
+        guard let data else { return finish("Couldn't read that file.", failed: true) }
+        // Let the spinner draw before the merge, which has to happen here.
+        try? await Task.sleep(for: .milliseconds(50))
+        do {
+            let s = try bar.importAny(data)
+            finish("Imported \(s.bottles) bottles, \(s.pours) pours, \(s.wishes) hunt entries and \(s.flights) flights." + (s.skipped > 0 ? " \(s.skipped) entries couldn't be read and were skipped." : ""), failed: false)
+        } catch {
+            finish((error as? LocalizedError)?.errorDescription ?? "Couldn't read that file.", failed: true)
+        }
+    }
+
+    private func finish(_ text: String, failed: Bool) {
+        busy = false
+        self.failed = failed
+        result = text
+    }
 }
 
-/// The whole bar as a JSON file in the web app's export shape, so it can go
-/// back into the web app or into another phone.
-struct BarExport: Transferable {
-    var data: Data
+/// The whole bar as one JSON file, for another phone or safekeeping. It's put
+/// together when it's shared, not each time the tab draws.
+struct BarExport: Transferable, Sendable {
+    let store: BarStore
 
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(exportedContentType: .json) { e in
+            let data = try await e.store.exportData()
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("drunkin-\(Date().formatted(.iso8601.year().month().day())).json")
-            try e.data.write(to: url, options: .atomic)
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
             return SentTransferredFile(url)
         }
     }
@@ -345,8 +392,8 @@ struct BarExport: Transferable {
 
 
 /// The web app's Settings that work without a server: look and feel, the
-/// default pour and the people you pour for.
-struct BarSettingsView: View {
+/// default pour and the people you pour for. Sections of SettingsView's form.
+struct BarSettingsSections: View {
     @Environment(BarStore.self) private var bar
     @AppStorage("bar.quality") private var quality = "auto"
     @AppStorage("bar.decor") private var decor = "auto"
@@ -355,8 +402,8 @@ struct BarSettingsView: View {
     @State private var newPerson = ""
 
     var body: some View {
-        Form {
-            Section("Look & feel") {
+        Group {
+            if BarScene.isAvailable || NativeBottleView.isAvailable { Section("Look & feel") {
                 if BarScene.isAvailable {
                     Picker("3D quality", selection: $quality) {
                         Text("Auto").tag("auto")
@@ -376,10 +423,10 @@ struct BarSettingsView: View {
                     Toggle("Show frame rate", isOn: $showFPS)
                 }
             }
-            .listRowBackground(Theme.card)
+            .listRowBackground(Theme.card) }
             Section {
                 Picker("Default pour", selection: Binding(get: { bar.defaultPourOz }, set: { bar.defaultPourOz = $0 })) {
-                    ForEach([0.5, 0.75, 1, 1.5, 2, 2.5, 3], id: \.self) { Text(PourMath.ozLabel($0)).tag($0) }
+                    ForEach(sizes, id: \.self) { Text(PourMath.ozLabel($0)).tag($0) }
                 }
             } header: {
                 Text("Pouring")
@@ -416,8 +463,11 @@ struct BarSettingsView: View {
             }
             .listRowBackground(Theme.card)
         }
-        .screen()
-        .navigationTitle("Bar settings")
-        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// The usual sizes, and whatever it's set to now if that's another one.
+    private var sizes: [Double] {
+        let usual: [Double] = [0.5, 0.75, 1, 1.5, 2, 2.5, 3]
+        return usual.contains(bar.defaultPourOz) ? usual : (usual + [bar.defaultPourOz]).sorted()
     }
 }

@@ -263,7 +263,7 @@ struct PourForm: View {
 extension AppModel {
     /// Says what was logged, with Undo.
     func logged(_ text: String, id: String, before: [BottleValue], in bar: BarStore) {
-        withAnimation { toast = Toast(text: text, undo: { bar.undoLog(id, before: before) }) }
+        say(text) { bar.undoLog(id, before: before) }
     }
 
     func logAgain(_ p: PourValue, in bar: BarStore) {
@@ -277,7 +277,7 @@ extension AppModel {
         // As stored, not as the form was left: the edit was never saved.
         let rows = bar.data.pours.filter { $0.id == p.id } + bar.mixParts(of: p.id)
         bar.deletePour(p.id)
-        withAnimation { toast = Toast(text: "Deleted from your log", undo: { bar.restorePours(rows) }) }
+        say("Deleted from your log") { bar.restorePours(rows) }
     }
 }
 

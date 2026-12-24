@@ -4,6 +4,8 @@ enum BarRoute: Hashable {
     case expression(String)
     case bottle(String)
     case add
+    /// Add a bottle, with the catalog already searched for this.
+    case addNamed(String)
     case dead
     case collections
     case insights
@@ -21,6 +23,7 @@ extension View {
             case .expression(let id): ExpressionDetailView(exprID: id)
             case .bottle(let id): BottleRedirect(bottleID: id)
             case .add: AddBottleView()
+            case .addNamed(let q): AddBottleView(search: q)
             case .dead: DeadSoldiersView()
             case .collections: CollectionsView()
             case .insights: InsightsView()
@@ -66,6 +69,17 @@ enum Arrange: String, CaseIterable, Identifiable {
         }
     }
 
+    var icon: String {
+        switch self {
+        case .company: "building.2"
+        case .type: "square.grid.2x2"
+        case .proof: "flame"
+        case .fill: "drop.halffull"
+        case .recent: "clock"
+        case .rating: "star"
+        }
+    }
+
     func sections(_ entries: [ShelfEntry], _ data: BarData) -> [ShelfSection] {
         func grouped(_ key: (ShelfEntry) -> String, order: [String]? = nil) -> [ShelfSection] {
             let g = Dictionary(grouping: entries, by: key)
@@ -81,11 +95,12 @@ enum Arrange: String, CaseIterable, Identifiable {
             return grouped({ $0.expr.kind.label }, order: SpiritKind.allCases.map(\.label))
         case .proof:
             let bands: [(Double, Double, String)] = [(0, 90, "Under 90"), (90, 100, "90 – 99"), (100, 110, "100 – 109"), (110, 120, "110 – 119"), (120, 999, "120 +")]
-            return bands.compactMap { lo, hi, label in
-                let e = entries.filter { ($0.expr.proof ?? 100) >= lo && ($0.expr.proof ?? 100) < hi }
-                    .sorted { ($0.expr.proof ?? 100) < ($1.expr.proof ?? 100) }
-                return e.isEmpty ? nil : ShelfSection(title: label, entries: e)
+            let known = bands.map { lo, hi, label in
+                ShelfSection(title: label, entries: entries.filter { e in e.expr.proof.map { $0 >= lo && $0 < hi } ?? false }
+                    .sorted { ($0.expr.proof ?? 0) < ($1.expr.proof ?? 0) })
             }
+            let unknown = ShelfSection(title: "Proof unknown", entries: entries.filter { $0.expr.proof == nil })
+            return (known + [unknown]).filter { !$0.entries.isEmpty }
         case .fill:
             let open = entries.filter { $0.front.status == .open }.sorted { $0.front.fill < $1.front.fill }
             let sealed = entries.filter { $0.front.status == .sealed }
@@ -113,23 +128,44 @@ enum Arrange: String, CaseIterable, Identifiable {
     }
 }
 
+/// Where the 3D bar is: its bays, and the one in the middle of the view. Kept
+/// apart from the tab so swiping along the shelf redraws the chips and nothing else.
+@MainActor @Observable
+final class BarBays {
+    var chips: [BarChip] = []
+    var here: String?
+    var focus: BarFocus?
+
+    func go(_ key: String) {
+        focus = BarFocus(key: key, token: (focus?.token ?? 0) + 1)
+        here = key
+    }
+}
+
 struct BarTab: View {
     @Environment(BarStore.self) private var bar
     @AppStorage("bar.arrange") private var arrange: Arrange = .company
+    @AppStorage("bar.mode") private var mode = "3d"
+    @AppStorage("bar.decor") private var decor = "auto"
+    @AppStorage("bar.showcases") private var showcases = true
+    @AppStorage("bar.quality") private var quality = "auto"
+    @AppStorage("bar.showFPS") private var showFPS = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var search = ""
     @State private var path = NavigationPath()
-    @AppStorage("bar.mode") private var mode = "3d"
     @State private var pourFor: ShelfEntry?
     @State private var sceneError: String?
-    @State private var chips: [BarChip] = []
-    @State private var here: String?
-    @State private var focus: BarFocus?
+    @State private var bays = BarBays()
     @State private var nativeFailed = false
 
-    private var show3D: Bool { mode == "3d" && BarScene.isAvailable && sceneError == nil && !bar.shelf.entries.isEmpty }
+    /// The 3D bar is a picture; VoiceOver gets the list, which it can read.
+    private var show3D: Bool {
+        mode == "3d" && !voiceOver && BarScene.isAvailable && sceneError == nil && !bar.shelf.entries.isEmpty
+    }
     /// The native 3D bar tells the launch splash itself when it has drawn;
     /// every other way of showing the bar is ready as soon as it appears.
     private var buildsNative: Bool { show3D && NativeBackBarView.isAvailable && !nativeFailed }
+    private var searching: Bool { !search.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -138,28 +174,8 @@ struct BarTab: View {
                 .navigationTitle("The Bar")
                 .navigationBarTitleDisplayMode(.inline)
                 .searchable(text: $search, prompt: "Name, distillery or tasting note")
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Menu {
-                            Picker("Arrange by", selection: $arrange) {
-                                ForEach(Arrange.allCases) { Text($0.label).tag($0) }
-                            }
-                        } label: {
-                            Image(systemName: "arrow.up.arrow.down.circle")
-                        }
-                        .accessibilityLabel("Arrange by")
-                    }
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        if BarScene.isAvailable {
-                            Button { mode = mode == "3d" ? "list" : "3d"; sceneError = nil } label: {
-                                Image(systemName: mode == "3d" ? "list.bullet" : "cube")
-                            }
-                            .accessibilityLabel(mode == "3d" ? "Show as a list" : "Show the 3D bar")
-                        }
-                        NavigationLink(value: BarRoute.add) { Image(systemName: "plus") }
-                            .accessibilityLabel("Add a bottle")
-                    }
-                }
+                .autocorrectionDisabled()
+                .toolbar { toolbar }
                 .barDestinations()
                 .sheet(item: $pourFor) { e in PourSheet(bottle: e.front, expr: e.expr) }
         }
@@ -169,113 +185,187 @@ struct BarTab: View {
         }
     }
 
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            if !bar.shelf.entries.isEmpty {
+                Menu {
+                    Picker("Arrange by", selection: $arrange) {
+                        ForEach(Arrange.allCases) { Label($0.label, systemImage: $0.icon).tag($0) }
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                }
+                .accessibilityLabel("Arrange by")
+                .accessibilityValue(arrange.label)
+            }
+        }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if BarScene.isAvailable && !bar.shelf.entries.isEmpty {
+                Button {
+                    mode = mode == "3d" ? "list" : "3d"
+                    sceneError = nil
+                    nativeFailed = false
+                } label: {
+                    Image(systemName: mode == "3d" ? "list.bullet" : "cube")
+                }
+                .accessibilityLabel(mode == "3d" ? "Show as a list" : "Show the 3D bar")
+            }
+            NavigationLink(value: BarRoute.add) { Image(systemName: "plus") }
+                .accessibilityLabel("Add a bottle")
+        }
+    }
+
     @ViewBuilder private var content: some View {
-        let entries = bar.shelf.entries.filter { Derive.matches($0, search) }
         if bar.shelf.entries.isEmpty {
             EmptyBarView()
         } else if show3D {
-            // Full screen under the bars, like the web app under its header:
-            // the scene frames the shelves between the insets.
-            GeometryReader { geo in
-                Group {
-                    if NativeBackBarView.isAvailable && !nativeFailed {
-                        NativeBackBarView(data: bar.data, arrange: arrange.rawValue,
-                                          insetTop: geo.safeAreaInsets.top + (chips.isEmpty ? 0 : 48), insetBottom: geo.safeAreaInsets.bottom,
-                                          focus: focus, active: path.isEmpty && pourFor == nil) { event in
-                            switch event {
-                            case .select(let id): path.append(BarRoute.expression(id))
-                            case .pour(let id): pourFor = bar.shelf.entries.first { $0.expr.id == id }
-                            case .bay(let key): here = key
-                            case .chips(let list): chips = list
-                            case .failed: nativeFailed = true
-                            case .reorder(let ids): saveOrder(ids)
-                            }
-                        }
-                    } else {
-                BarSceneView(data: bar.data, mode: .bar(arrange: arrange.rawValue, query: search),
-                             insetTop: geo.safeAreaInsets.top + (chips.isEmpty ? 0 : 48), insetBottom: geo.safeAreaInsets.bottom,
-                             focus: focus) { event in
-                    switch event {
-                    case .select(let id): path.append(BarRoute.expression(id))
-                    case .pour(let id): pourFor = bar.shelf.entries.first { $0.expr.id == id }
-                    case .bay(let key): here = key
-                    case .chips(let list): chips = list
-                    case .failed(let message): sceneError = message
-                    case .reorder: break
-                    }
+            ZStack {
+                scene
+                // The bar stays built behind the matches, so clearing the search is instant.
+                if searching {
+                    ShelfList(entries: matches, arrange: nil, query: search) { pourFor = $0 }
+                        .background(Theme.night)
+                        .transition(.opacity)
                 }
-                    }
-                }
-                .ignoresSafeArea()
-                .overlay(alignment: .top) { chipRow }
             }
+            .animation(.easeOut(duration: 0.15), value: searching)
         } else {
-            List {
-                if search.isEmpty { BarSummaryRow() }
-                ForEach(arrange.sections(entries, bar.data)) { section in
-                    Section(section.title) {
-                        ForEach(section.entries) { e in
-                            NavigationLink(value: BarRoute.expression(e.expr.id)) { ShelfEntryRow(entry: e) }
-                                .swipeActions(edge: .leading) {
-                                    Button { pourFor = e } label: { Label("Log a pour", systemImage: "wineglass") }.tint(Theme.amber)
-                                }
-                                .listRowBackground(Theme.card)
-                        }
+            ShelfList(entries: matches, arrange: arrange, query: search) { pourFor = $0 }
+        }
+    }
+
+    private var matches: [ShelfEntry] {
+        searching ? bar.shelf.entries.filter { Derive.matches($0, search) } : bar.shelf.entries
+    }
+
+    /// Full screen under the bars, like the web app under its header: the
+    /// scene frames the shelves between the insets.
+    private var scene: some View {
+        GeometryReader { geo in
+            let top = geo.safeAreaInsets.top + 48, bottom = geo.safeAreaInsets.bottom
+            Group {
+                if NativeBackBarView.isAvailable && !nativeFailed {
+                    NativeBackBarView(data: bar.data, arrange: arrange.rawValue, decor: decor, showcases: showcases, quality: quality, showFPS: showFPS,
+                                      insetTop: top, insetBottom: bottom, focus: bays.focus) { event in
+                        if case .failed = event { nativeFailed = true } else { handle(event) }
+                    }
+                } else {
+                    BarSceneView(data: bar.data, mode: .bar(arrange: arrange.rawValue, query: ""),
+                                 insetTop: top, insetBottom: bottom, focus: bays.focus) { event in
+                        if case .failed(let message) = event { sceneError = message } else { handle(event) }
                     }
                 }
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
+            .ignoresSafeArea()
+            .overlay(alignment: .top) { BayChips(bays: bays) }
+        }
+        .ignoresSafeArea(.keyboard)
+    }
+
+    private func handle(_ event: BarSceneEvent) {
+        switch event {
+        case .select(let id): if path.isEmpty { path.append(BarRoute.expression(id)) }
+        case .pour(let id): pourFor = bar.entry(id)
+        case .bay(let key): bays.here = key
+        case .chips(let list): if bays.chips != list { bays.chips = list }
+        case .reorder(let ids): bar.setOrder(ids)
+        case .failed: break
         }
     }
 }
 
-extension BarTab {
-    /// Your own order for a company's bottles (the web app's shelf order: each
-    /// whiskey's `sort`).
-    func saveOrder(_ ids: [String]) {
-        for (i, id) in ids.enumerated() {
-            guard var e = bar.data.expressionByID[id], e.sort != i else { continue }
-            e.sort = i
-            bar.save(e)
+/// The shelf as a list: in sections, or (`arrange` nil) just what a search found.
+private struct ShelfList: View {
+    var entries: [ShelfEntry]
+    var arrange: Arrange?
+    var query: String
+    var pour: (ShelfEntry) -> Void
+    @Environment(BarStore.self) private var bar
+
+    var body: some View {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        List {
+            if q.isEmpty { BarSummaryRow() }
+            if let arrange {
+                ForEach(arrange.sections(entries, bar.data)) { section in
+                    Section(section.title) { rows(section.entries) }
+                }
+            } else if !entries.isEmpty {
+                Section(entries.count == 1 ? "1 bottle" : "\(entries.count) bottles") { rows(entries) }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.immediately)
+        .overlay {
+            if entries.isEmpty && !q.isEmpty {
+                ContentUnavailableView {
+                    Label("Not on your shelf", systemImage: "magnifyingglass")
+                } description: {
+                    Text("Nothing here matches “\(q)”.")
+                } actions: {
+                    NavigationLink("Look in the catalog", value: BarRoute.addNamed(q)).buttonStyle(.bordered).tint(Theme.amber)
+                }
+            }
         }
     }
 
-    /// The web app's bay chips: tap to swing the shelf there; the bay in the
-    /// middle of the view lights up as you swipe.
-    var chipRow: some View {
+    private func rows(_ list: [ShelfEntry]) -> some View {
+        ForEach(list) { e in
+            NavigationLink(value: BarRoute.expression(e.expr.id)) { ShelfEntryRow(entry: e) }
+                .swipeActions(edge: .leading) {
+                    Button { pour(e) } label: { Label("Log a pour", systemImage: "wineglass") }.tint(Theme.amber)
+                }
+                .contextMenu {
+                    Button { pour(e) } label: { Label("Log a pour", systemImage: "wineglass") }
+                }
+                .listRowBackground(Theme.card)
+        }
+    }
+}
+
+/// The web app's bay chips: tap to swing the shelf there; the bay in the
+/// middle of the view lights up as you swipe.
+private struct BayChips: View {
+    var bays: BarBays
+
+    var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
-                    ForEach(chips) { c in
-                        Button {
-                            focus = BarFocus(key: c.key, token: (focus?.token ?? 0) + 1)
-                            here = c.key
-                        } label: {
-                            HStack(spacing: 4) {
-                                if c.key == "dead" { Image(systemName: "flag.checkered").font(.caption) }
-                                Text(c.label)
-                            }
-                            .font(.subheadline.weight(here == c.key ? .semibold : .regular))
-                            .foregroundStyle(here == c.key ? Theme.amber : (c.key == "bunker" ? Theme.amber.opacity(0.8) : Theme.muted))
-                            .padding(.horizontal, 12)
-                            .frame(height: 36)
-                            .background(here == c.key ? Theme.amber.opacity(0.12) : .clear, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .id(c.key)
-                        .accessibilityAddTraits(here == c.key ? .isSelected : [])
-                    }
+                    ForEach(bays.chips) { chip($0) }
                 }
                 .padding(.horizontal, 12)
             }
             .frame(height: 44)
             .background(LinearGradient(colors: [Theme.night.opacity(0.85), Theme.night.opacity(0)], startPoint: .top, endPoint: .bottom))
-            .onChange(of: here) { _, key in
+            .opacity(bays.chips.isEmpty ? 0 : 1)
+            .onChange(of: bays.here) { _, key in
                 guard let key else { return }
                 withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(key, anchor: .center) }
             }
         }
+        .sensoryFeedback(.selection, trigger: bays.focus?.token)
+    }
+
+    private func chip(_ c: BarChip) -> some View {
+        let on = bays.here == c.key
+        return Button { bays.go(c.key) } label: {
+            HStack(spacing: 4) {
+                if c.key == "dead" { Image(systemName: "flag.checkered").font(.caption) }
+                Text(c.label)
+            }
+            .font(.subheadline.weight(on ? .semibold : .regular))
+            .foregroundStyle(on ? Theme.amber : (c.key == "bunker" ? Theme.amber.opacity(0.8) : Theme.muted))
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .background(on ? Theme.amber.opacity(0.12) : .clear, in: Capsule())
+            .frame(height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .id(c.key)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -285,12 +375,12 @@ struct EmptyBarView: View {
             VStack(spacing: 16) {
                 Logo(size: 96)
                 Text("Stock the bar").font(.display(.title2)).foregroundStyle(Theme.cream)
-                Text("Add what's on your shelf: hundreds of bourbons, ryes and more are already in the catalog. Coming from the Drunkin web app? Bring everything over with its export.")
+                Text("Add what's on your shelf: hundreds of bourbons, ryes and more are already in the catalog. Coming from another phone or the Drunkin web app? Bring everything over with a backup file.")
                     .multilineTextAlignment(.center)
                     .foregroundStyle(Theme.muted)
                 NavigationLink(value: BarRoute.add) { Label("Add a bottle", systemImage: "plus") }
                     .buttonStyle(.primary)
-                NavigationLink(value: BarRoute.importWeb) { Label("Import from the web app", systemImage: "square.and.arrow.down") }
+                NavigationLink(value: BarRoute.importWeb) { Label("Import a backup", systemImage: "square.and.arrow.down") }
                     .buttonStyle(.ghost)
             }
             .padding(24)

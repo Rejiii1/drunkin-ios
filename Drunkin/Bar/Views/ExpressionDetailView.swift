@@ -1,4 +1,29 @@
+import PhotosUI
 import SwiftUI
+
+/// The level a bottle's gauge is being dragged to, before it's saved. Only the
+/// few views that show the level read it, so a drag redraws those and not the
+/// whole page.
+@MainActor @Observable
+final class FillDraft {
+    private var bottle = ""
+    private var value: Double?
+
+    func level(_ b: BottleValue) -> Double {
+        b.status == .open && bottle == b.id ? value ?? b.fill : BarStore.levelOf(b)
+    }
+
+    func drag(_ b: BottleValue, to v: Double) {
+        bottle = b.id
+        value = v
+    }
+
+    func save(_ b: BottleValue, in bar: BarStore) {
+        guard bottle == b.id, let v = value else { return }
+        if abs(v - b.fill) > 0.0001 { bar.updateBottle(b.id) { $0.fill = v } }
+        value = nil
+    }
+}
 
 struct ExpressionDetailView: View {
     private let startID: String
@@ -10,9 +35,11 @@ struct ExpressionDetailView: View {
 
     @Environment(BarStore.self) private var bar
     @State private var selected: String?
-    @State private var fill: Double = 1
+    @State private var draft = FillDraft()
+    @Environment(AppModel.self) private var model
     @State private var pouring = false
     @State private var editingExpr = false
+    @State private var editingPour: PourValue?
     @State private var editingBottle: BottleValue?
     @State private var exiting = false
     @State private var confirmDelete = false
@@ -31,9 +58,8 @@ struct ExpressionDetailView: View {
 
     private func content(_ expr: ExpressionInfo) -> some View {
         let brand = bar.data.brand(of: expr)
-        let entry = bar.shelf.entries.first { $0.expr.id == exprID }
-        let bottles = bar.data.bottles.filter { $0.expressionID == exprID }
-        let live = bottles.filter { $0.status != .empty }.sorted { a, b in
+        let entry = bar.entry(exprID)
+        let live = bar.bottles(of: exprID).filter { $0.status != .empty }.sorted { a, b in
             a.status != b.status ? a.status == .open : (a.createdAt ?? .distantPast) < (b.createdAt ?? .distantPast)
         }
         let current = live.first { $0.id == selected } ?? entry?.front ?? live.first
@@ -43,21 +69,8 @@ struct ExpressionDetailView: View {
         return List {
             if NativeBottleView.isAvailable {
                 Section {
-                    // The web app's hero: the bottle, with the fill gauge stood
-                    // up beside it; dragging it moves the whiskey as you go.
-                    NativeBottleView(exprID: exprID, bottle: shownBottle(current))
+                    BottleHero(exprID: exprID, bottle: current, draft: draft)
                         .frame(height: 380)
-                        .overlay(alignment: .trailing) {
-                            if let b = current, b.status == .open {
-                                VStack(spacing: 6) {
-                                    Text("\(Int((fill * 100).rounded()))%")
-                                        .font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.amber)
-                                    FillGauge(value: $fill) { bar.updateBottle(b.id) { $0.fill = fill } }
-                                }
-                                .padding(.vertical, 20)
-                                .padding(.trailing, 14)
-                            }
-                        }
                         .listRowInsets(EdgeInsets())
                 }
                 .listRowBackground(Color.clear)
@@ -72,20 +85,29 @@ struct ExpressionDetailView: View {
                 .listRowBackground(Color.clear)
             }
             Section {
-                header(expr, brand, current, show2D: !NativeBottleView.isAvailable && (!spin3D || scene3DFailed))
-                stats(expr, current, backups: max(0, live.filter { $0.status == .sealed }.count - (current?.status == .sealed ? 1 : 0)))
+                header(shown, brand, current, rating: entry?.stats?.rating, show2D: !NativeBottleView.isAvailable && (!spin3D || scene3DFailed))
+                stats(shown, current, rating: entry?.stats?.rating, backups: max(0, live.filter { $0.status == .sealed }.count - (current?.status == .sealed ? 1 : 0)))
             }
             .listRowBackground(Color.clear)
 
             Section {
-                Button { pouring = true } label: { Label("Log a pour", systemImage: "wineglass") }
-                    .disabled(live.isEmpty)
+                Button { pouring = true } label: {
+                    Label(live.isEmpty ? "Log one you had somewhere else" : "Log a pour", systemImage: "wineglass")
+                }
                 Button {
                     var b = BottleValue(expressionID: exprID)
                     b.sizeML = current?.sizeML ?? 750
                     b.purchasedAt = Date()
-                    bar.save(b)
+                    let id = bar.save(b)
+                    model.say(live.isEmpty ? "Added to your shelf" : "Added to the bunker") { bar.deleteBottle(id) }
                 } label: { Label(live.isEmpty ? "Add a bottle of this" : "Add a backup to the bunker", systemImage: "plus.square.on.square") }
+                if live.isEmpty && !bar.data.wishes.contains(where: { $0.expressionID == exprID && $0.foundAt == nil }) {
+                    Button {
+                        let w = WishValue(expressionID: exprID, createdAt: Date())
+                        bar.save(w)
+                        model.say("On your hunt list") { bar.deleteWish(w.id) }
+                    } label: { Label("Add to the hunt", systemImage: "scope") }
+                }
             }
             .listRowBackground(Theme.card)
 
@@ -101,7 +123,7 @@ struct ExpressionDetailView: View {
             if live.count > 1 {
                 Section("All bottles") {
                     ForEach(live) { b in
-                        Button { selected = b.id; fill = b.fill } label: {
+                        Button { selected = b.id } label: {
                             HStack {
                                 BottleThumb(expr: expr, brand: brand, bottle: b, height: 40)
                                 VStack(alignment: .leading) {
@@ -128,7 +150,7 @@ struct ExpressionDetailView: View {
             }
             .listRowBackground(Theme.card)
 
-            Section("Tasting notes") {
+            if hasNotes(expr) { Section("Tasting notes") {
                 note("Nose", expr.myNose ?? expr.nose)
                 note("Palate", expr.myPalate ?? expr.palate)
                 note("Finish", expr.myFinish ?? expr.finishNotes)
@@ -138,7 +160,7 @@ struct ExpressionDetailView: View {
                 }
                 if let blurb = expr.blurb, !blurb.isEmpty { Text(blurb).font(.footnote).foregroundStyle(Theme.muted) }
             }
-            .listRowBackground(Theme.card)
+            .listRowBackground(Theme.card) }
 
             Section("Details") {
                 fact("Style", expr.kind.label)
@@ -160,7 +182,9 @@ struct ExpressionDetailView: View {
 
             if !pours.isEmpty {
                 Section("Your pours") {
-                    ForEach(pours.prefix(20)) { p in PourRow(pour: p, showName: false) }
+                    ForEach(pours) { p in
+                        Button { editingPour = p } label: { PourRow(pour: p, showName: false) }
+                    }
                 }
                 .listRowBackground(Theme.card)
             }
@@ -176,11 +200,10 @@ struct ExpressionDetailView: View {
                 if let b = current { Button("Delete this bottle", role: .destructive) { selected = b.id; confirmDelete = true } }
             } label: { Image(systemName: "ellipsis.circle") }
         }
-        .onAppear { fill = current?.fill ?? 1 }
-        .onChange(of: current?.fill) { _, v in fill = v ?? 1 }
         .sheet(isPresented: $pouring) {
-            if let b = current { PourSheet(bottle: b, expr: expr) }
+            PourSheet(bottle: current, expr: expr)
         }
+        .sheet(item: $editingPour) { p in PourSheet(expr: expr, existing: p) }
         .sheet(isPresented: $editingExpr) { ExpressionEditor(expr: expr) }
         .sheet(item: $refilling) { b in RefillSheet(target: b) }
         .sheet(item: $blending) { b in RefillSheet(target: b, blend: true) }
@@ -188,8 +211,9 @@ struct ExpressionDetailView: View {
         .confirmationDialog("Moved on", isPresented: $exiting, titleVisibility: .visible) {
             ForEach(Flavor.exits, id: \.key) { x in
                 Button(x.label) {
-                    if let id = current?.id {
-                        bar.updateBottle(id) { $0.status = .empty; $0.exit = x.key; $0.killedAt = Date() }
+                    if let b = current {
+                        bar.updateBottle(b.id) { $0.status = .empty; $0.exit = x.key; $0.killedAt = Date() }
+                        model.say("\(x.label): it's off the shelf") { bar.putBack(b) }
                     }
                 }
             }
@@ -197,18 +221,22 @@ struct ExpressionDetailView: View {
             Text("The bottle leaves the shelf without being finished.")
         }
         .confirmationDialog("Delete this bottle?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { if let id = current?.id { bar.deleteBottle(id) } }
+            Button("Delete", role: .destructive) {
+                if let b = current {
+                    let photo = b.hasPhoto ? bar.photo(bottle: b.id) : nil
+                    bar.deleteBottle(b.id)
+                    model.say("Bottle deleted") { bar.restoreBottle(b, photo: photo) }
+                }
+            }
         } message: {
-            Text("It's removed from all your devices. To keep it in your history, mark it finished instead.")
+            Text("It's removed from all your devices. To keep it with your Dead Soldiers, mark it finished instead.")
         }
     }
 
-    private func header(_ expr: ExpressionInfo, _ brand: BrandInfo?, _ b: BottleValue?, show2D: Bool) -> some View {
-        var look = BottleLook(expr: expr, brand: brand, bottle: b)
-        if b?.status == .open { look.fill = fill }
-        return HStack(alignment: .bottom, spacing: 18) {
+    private func header(_ expr: ExpressionInfo, _ brand: BrandInfo?, _ b: BottleValue?, rating: Double?, show2D: Bool) -> some View {
+        HStack(alignment: .bottom, spacing: 18) {
             if show2D {
-                BottleArt(look: look, height: 200)
+                HeroArt(expr: expr, brand: brand, bottle: b, draft: draft)
                     .overlay(alignment: .bottomTrailing) {
                         if BarScene.isAvailable && !scene3DFailed {
                             Button { spin3D = true } label: {
@@ -225,7 +253,7 @@ struct ExpressionDetailView: View {
                 Text(expr.name).font(.display(.title2)).foregroundStyle(Theme.cream)
                 Text("\(expr.kind.label) · \(Flavor.proofLabel(expr.proof)) proof · \(Flavor.ageLabel(expr.age))")
                     .font(.footnote).foregroundStyle(Theme.muted)
-                if let r = bar.shelf.entries.first(where: { $0.expr.id == exprID })?.stats?.rating {
+                if let r = rating, show2D {
                     Text("★ \(r.formatted()) / 10").font(.headline).foregroundStyle(Theme.amber)
                 }
             }
@@ -235,29 +263,23 @@ struct ExpressionDetailView: View {
     }
 
     @ViewBuilder private func openControls(_ b: BottleValue, liveCount: Int) -> some View {
-        Button { bar.updateBottle(b.id) { $0.status = .empty; $0.fill = 0; $0.killedAt = Date() } } label: {
-            Label("Finished it 💀", systemImage: "checkmark.circle")
+        Button {
+            bar.updateBottle(b.id) { $0.status = .empty; $0.fill = 0; $0.killedAt = Date() }
+            model.say("Finished. It's with the Dead Soldiers now.") { bar.putBack(b) }
+        } label: {
+            Label("Finished it", systemImage: "flag.checkered")
         }
         if liveCount > 1 {
             Toggle("Pour from this one", isOn: Binding(get: { b.isDefault }, set: { v in bar.updateBottle(b.id) { $0.isDefault = v } }))
         }
     }
 
-    /// The bottle as drawn: an open one at the gauge's level while you drag.
-    private func shownBottle(_ b: BottleValue?) -> BottleValue? {
-        guard var b, b.status == .open else { return b }
-        b.fill = fill
-        return b
-    }
-
     /// Proof, age, what's left and your rating, big, as the web app's bottle page has them.
-    private func stats(_ expr: ExpressionInfo, _ b: BottleValue?, backups: Int) -> some View {
-        let rating = bar.shelf.entries.first(where: { $0.expr.id == exprID })?.stats?.rating
-        let left: String = b.map { $0.status == .sealed ? "Full" : "\(Int((($0.status == .open ? fill : $0.fill) * 100).rounded()))%" } ?? "—"
-        return HStack(spacing: 8) {
+    private func stats(_ expr: ExpressionInfo, _ b: BottleValue?, rating: Double?, backups: Int) -> some View {
+        HStack(spacing: 8) {
             BigStat(label: "Proof", value: Flavor.proofLabel(expr.proof), sub: "")
-            BigStat(label: "Age", value: expr.age.map { "\(Int($0))" } ?? "NAS", sub: expr.age != nil ? "years" : "")
-            BigStat(label: "Left", value: left, sub: backups > 0 ? "+\(backups) sealed" : "")
+            BigStat(label: "Age", value: expr.age.map { $0.formatted(.number.precision(.fractionLength(0...1))) } ?? "NAS", sub: expr.age != nil ? "years" : "")
+            LeftStat(bottle: b, draft: draft, sub: backups > 0 ? "+\(backups) sealed" : "")
             BigStat(label: "Rating", value: rating.map { $0.formatted() } ?? "—", sub: rating == nil ? "unrated" : "")
         }
         .padding(.bottom, 6)
@@ -266,22 +288,14 @@ struct ExpressionDetailView: View {
     @ViewBuilder private func bottleControls(_ b: BottleValue, liveCount: Int) -> some View {
         switch b.status {
         case .sealed:
-            Button { bar.updateBottle(b.id) { $0.status = .open; $0.openedAt = Date() } } label: {
+            Button {
+                bar.updateBottle(b.id) { $0.status = .open; $0.fill = 1; $0.openedAt = Date() }
+                model.say("Cracked open") { bar.putBack(b) }
+            } label: {
                 Label("Crack it open", systemImage: "seal")
             }
         case .open where !NativeBottleView.isAvailable:
-            VStack(alignment: .leading) {
-                HStack {
-                    Text("How full?")
-                    Spacer()
-                    Text("\(Int((fill * 100).rounded()))%").monospacedDigit().foregroundStyle(Theme.amber)
-                }
-                Slider(value: $fill, in: 0...1, step: 0.01, onEditingChanged: { editing in
-                    if !editing { bar.updateBottle(b.id) { $0.fill = fill } }
-                })
-                .accessibilityLabel("Fill level")
-                .sensoryFeedback(.selection, trigger: Int(fill * 10))
-            }
+            LevelSlider(bottle: b, draft: draft)
             openControls(b, liveCount: liveCount)
         case .open:
             openControls(b, liveCount: liveCount)
@@ -289,16 +303,21 @@ struct ExpressionDetailView: View {
             EmptyView()
         }
         if b.status != .empty {
-            if bar.data.bottles.contains(where: { $0.id != b.id && $0.expressionID == b.expressionID && $0.status != .empty }) {
+            if liveCount > 1 {
                 Button { refilling = b } label: { Label("Refill from another bottle", systemImage: "arrow.triangle.2.circlepath") }
             }
             if bar.data.expressionByID[b.expressionID]?.tags?.contains("infinity") == true {
                 Button { blending = b } label: { Label("Pour into it", systemImage: "drop") }
             }
-            Text("About \(PourMath.ozLabel(PourMath.ozLeft(b))) left").font(.caption).foregroundStyle(Theme.muted)
         }
         Button { exiting = true } label: { Label("Gifted, traded or sold", systemImage: "gift") }
-        Text(bottleSubtitle(b)).font(.caption).foregroundStyle(Theme.muted)
+        BottlePhotoRow(bottle: b).id(b.id)
+        VStack(alignment: .leading, spacing: 2) {
+            Text("About \(PourMath.ozLabel(PourMath.ozLeft(b))) left")
+            Text(bottleSubtitle(b))
+            if !b.notes.isEmpty { Text(b.notes).foregroundStyle(Theme.cream.opacity(0.85)) }
+        }
+        .font(.caption).foregroundStyle(Theme.muted)
     }
 
     private func bottleSubtitle(_ b: BottleValue) -> String {
@@ -311,6 +330,10 @@ struct ExpressionDetailView: View {
         if !b.pick.isEmpty { parts.append("pick: \(b.pick)" + (b.barrel.isEmpty ? "" : " · barrel \(b.barrel)")) }
         if let p = b.proof { parts.append("\(Flavor.proofLabel(p)) proof") }
         return parts.joined(separator: " · ")
+    }
+
+    private func hasNotes(_ e: ExpressionInfo) -> Bool {
+        [e.myNose, e.nose, e.myPalate, e.palate, e.myFinish, e.finishNotes, e.myTake, e.buyAgain, e.blurb].contains { !($0 ?? "").isEmpty }
     }
 
     @ViewBuilder private func note(_ label: String, _ text: String?) -> some View {
@@ -327,6 +350,147 @@ struct ExpressionDetailView: View {
             Text(label).foregroundStyle(Theme.muted)
             Spacer()
             Text(value).foregroundStyle(Theme.cream).multilineTextAlignment(.trailing)
+        }
+    }
+}
+
+/// The web app's hero: the bottle, with the fill gauge stood up beside it;
+/// dragging it moves the whiskey as you go.
+private struct BottleHero: View {
+    var exprID: String
+    var bottle: BottleValue?
+    var draft: FillDraft
+    @Environment(BarStore.self) private var bar
+    @AppStorage("bar.showFPS") private var showFPS = false
+
+    var body: some View {
+        NativeBottleView(exprID: exprID, bottle: shown, showFPS: showFPS)
+            .overlay(alignment: .trailing) {
+                if let b = bottle, b.status == .open {
+                    VStack(spacing: 6) {
+                        Text("\(Int((draft.level(b) * 100).rounded()))%")
+                            .font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.amber)
+                        FillGauge(value: Binding(get: { draft.level(b) }, set: { draft.drag(b, to: $0) })) { draft.save(b, in: bar) }
+                    }
+                    .padding(.vertical, 20)
+                    .padding(.trailing, 14)
+                }
+            }
+    }
+
+    private var shown: BottleValue? {
+        guard var b = bottle, b.status == .open else { return bottle }
+        b.fill = draft.level(b)
+        return b
+    }
+}
+
+/// The drawn bottle, for builds without the 3D one.
+private struct HeroArt: View {
+    var expr: ExpressionInfo
+    var brand: BrandInfo?
+    var bottle: BottleValue?
+    var draft: FillDraft
+
+    var body: some View {
+        var look = BottleLook(expr: expr, brand: brand, bottle: bottle)
+        if let b = bottle, b.status == .open { look.fill = draft.level(b) }
+        return BottleArt(look: look, height: 200)
+    }
+}
+
+private struct LeftStat: View {
+    var bottle: BottleValue?
+    var draft: FillDraft
+    var sub: String
+
+    var body: some View {
+        let left: String = bottle.map { $0.status == .sealed ? "Full" : "\(Int((draft.level($0) * 100).rounded()))%" } ?? "—"
+        BigStat(label: "Left", value: left, sub: sub)
+    }
+}
+
+private struct LevelSlider: View {
+    var bottle: BottleValue
+    var draft: FillDraft
+    @Environment(BarStore.self) private var bar
+
+    var body: some View {
+        let fill = draft.level(bottle)
+        VStack(alignment: .leading) {
+            HStack {
+                Text("How full?")
+                Spacer()
+                Text("\(Int((fill * 100).rounded()))%").monospacedDigit().foregroundStyle(Theme.amber)
+            }
+            Slider(value: Binding(get: { fill }, set: { draft.drag(bottle, to: $0) }), in: 0...1, step: 0.01, onEditingChanged: { editing in
+                if !editing { draft.save(bottle, in: bar) }
+            })
+            .accessibilityLabel("Fill level")
+            .sensoryFeedback(.selection, trigger: Int(fill * 10))
+        }
+    }
+}
+
+/// Your photo of a bottle (the pick sticker, the bottle number): imported ones
+/// and ones added here.
+private struct BottlePhotoRow: View {
+    var bottle: BottleValue
+    @Environment(BarStore.self) private var bar
+    @Environment(AppModel.self) private var model
+    @State private var picked: PhotosPickerItem?
+    @State private var image: UIImage?
+    @State private var showing = false
+
+    var body: some View {
+        Group {
+            if bottle.hasPhoto {
+                Button { showing = true } label: {
+                    HStack(spacing: 12) {
+                        Group {
+                            if let image { Image(uiImage: image).resizable().scaledToFill() } else { Theme.card2 }
+                        }
+                        .frame(width: 56, height: 56)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        Text("Your photo").foregroundStyle(Theme.cream)
+                        Spacer()
+                        Image(systemName: "arrow.up.left.and.arrow.down.right").font(.footnote).foregroundStyle(Theme.muted)
+                    }
+                }
+                .swipeActions { Button("Remove", role: .destructive) { bar.setPhoto(nil, bottle: bottle.id) } }
+            } else {
+                PhotosPicker(selection: $picked, matching: .images) { Label("Add a photo", systemImage: "camera") }
+            }
+        }
+        .task(id: "\(bottle.id)\(bottle.hasPhoto)\(bottle.updatedAt?.timeIntervalSince1970 ?? 0)") {
+            guard bottle.hasPhoto, let data = bar.photo(bottle: bottle.id) else { image = nil; return }
+            image = await Task.detached(priority: .userInitiated) { UIImage(data: data)?.preparingForDisplay() }.value
+        }
+        .onChange(of: picked) { _, item in
+            guard let item else { return }
+            Task {
+                defer { picked = nil }
+                let data = try? await item.loadTransferable(type: Data.self)
+                let jpeg = await Task.detached(priority: .userInitiated) { data.flatMap { ImageTools.photoJPEG(from: $0) } }.value
+                if let jpeg { bar.setPhoto(jpeg, bottle: bottle.id) } else { model.say("Couldn't use that photo. Try another one.") }
+            }
+        }
+        .sheet(isPresented: $showing) {
+            NavigationStack {
+                Group {
+                    if let image { Image(uiImage: image).resizable().scaledToFit() } else { ProgressView() }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.night.ignoresSafeArea())
+                .navigationTitle("Your photo")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Remove", role: .destructive) { showing = false; bar.setPhoto(nil, bottle: bottle.id) }
+                    }
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { showing = false } }
+                }
+            }
         }
     }
 }
