@@ -84,6 +84,12 @@ final class BarStore {
 
     func reload() { reload(Self.kinds) }
 
+    /// New bottles arrived (BottleLibrary).
+    func catalogChanged() {
+        reload(["BarCatalogEdit"])
+        placeBatches()
+    }
+
     private func reload(_ kinds: Set<String>) {
         dirty.subtract(kinds)
         var d = data
@@ -147,7 +153,7 @@ final class BarStore {
 
     private func readCatalog(into d: inout BarData) {
         let edits = fetch(BarCatalogEdit.self)
-        let catalog = Catalog.bundled
+        let catalog = Catalog.current
         d.companies = BarStore.merge(catalog.companies, edits, kind: "company")
         // Edits saved before label designs were kept (1.1.x imports) have no
         // `label`: they keep the bundled design instead of drawing a plain one.

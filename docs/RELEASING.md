@@ -66,6 +66,23 @@ upload a build without your approval.
 
    Production fields can never be removed or change type, so check the types before deploying.
 
+### 4c. Bottles without an app update
+New bottles go from the web repo to every phone through the app's public iCloud database. Once:
+
+1. Actions → **CloudKit schema** → **import**, then [CloudKit Console](https://icloud.developer.apple.com)
+   → the container → **Deploy Schema Changes** (adds the `BottleFile` record type).
+2. Make a key pair: `openssl ecparam -name prime256v1 -genkey -noout -out eckey.pem`, then
+   `openssl ec -in eckey.pem -pubout`.
+3. CloudKit Console → the container → **Production** → Tokens & Keys → Server-to-Server Keys → **+**
+   → paste the public key → Save. Note the Key ID.
+4. In the **web repo**: Settings → Secrets and variables → Actions → secrets `CLOUDKIT_KEY_ID` and
+   `CLOUDKIT_PRIVATE_KEY` (all of `eckey.pem`), and the variable `CLOUDKIT_CONTAINER`
+   (`iCloud.<prefix>.drunkin`). Then keep `eckey.pem` in your password manager and delete the file.
+5. Web repo → Actions → **Bottles** → Run workflow. The first run uploads every bottle.
+
+After that, each push of bottles to the web repo's main reaches phones by itself, the next time the
+app opens (Settings → Bottles shows when). Until it's set up, new bottles come with app builds.
+
 ### 5. Privacy policy and support pages (required)
 Apple requires a public Privacy Policy URL and Support URL. They're in `docs/`.
 1. Replace `SUPPORT_EMAIL` in `docs/privacy.html` and `docs/support.html` with a real address
@@ -85,10 +102,10 @@ Apple requires a public Privacy Policy URL and Support URL. They're in `docs/`.
 3. ~10 to 15 minutes later the build shows in App Store Connect → TestFlight. Answer nothing for
    export compliance (Info.plist already says no non-exempt encryption).
 
-The workflow also runs on its own every day at 10:00 UTC, after the web app's nightly bottle
-job, and uploads a build only when the web repo or this repo has new commits since the last
-successful TestFlight run. Otherwise that run finishes in seconds without building.
-It tries again at 20:00 UTC, because GitHub sometimes cancels a build when no Mac runner
+The workflow also runs on its own every day at 10:00 UTC, and uploads a build only when the app
+has changed since the last successful TestFlight run: this repo, or the parts of the web repo that
+are built in (the bar's room). New bottles alone don't count once they reach phones through iCloud
+(4c). Otherwise that run finishes in seconds without building. It tries again at 20:00 UTC, because GitHub sometimes cancels a build when no Mac runner
 frees up within 15 minutes; schedules also often start hours late.
 
 4. Install via the TestFlight app on two iPhones. Run through the

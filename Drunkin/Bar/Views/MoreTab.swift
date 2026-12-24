@@ -424,6 +424,7 @@ struct BarSettingsSections: View {
                 }
             }
             .listRowBackground(Theme.card) }
+            if BottleLibrary.isAvailable { BottleLibrarySection() }
             Section {
                 Picker("Default pour", selection: Binding(get: { bar.defaultPourOz }, set: { bar.defaultPourOz = $0 })) {
                     ForEach(sizes, id: \.self) { Text(PourMath.ozLabel($0)).tag($0) }
@@ -469,5 +470,47 @@ struct BarSettingsSections: View {
     private var sizes: [Double] {
         let usual: [Double] = [0.5, 0.75, 1, 1.5, 2, 2.5, 3]
         return usual.contains(bar.defaultPourOz) ? usual : (usual + [bar.defaultPourOz]).sorted()
+    }
+}
+
+/// When the bottles were last updated, and a way to look for more now.
+private struct BottleLibrarySection: View {
+    @Environment(BarStore.self) private var bar
+    @State private var library = BottleLibrary.shared
+
+    var body: some View {
+        Section {
+            LabeledContent("Whiskeys and spirits", value: bar.data.expressions.count.formatted())
+            if let d = library.updated {
+                LabeledContent("Last updated", value: d.formatted(date: .abbreviated, time: .shortened))
+            }
+            Button { Task { await library.refresh(asked: true) } } label: {
+                HStack {
+                    Text("Check for new bottles")
+                    Spacer()
+                    switch library.status {
+                    case .idle: EmptyView()
+                    case .checking: ProgressView()
+                    case .fetching(let part): Text(part.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit().foregroundStyle(Theme.muted)
+                    case .upToDate: Text("Up to date").foregroundStyle(Theme.muted)
+                    case .needsWiFi: Text("Waiting for Wi-Fi").foregroundStyle(Theme.muted)
+                    case .failed: Text("Couldn’t check").foregroundStyle(Theme.muted)
+                    }
+                }
+            }
+            .disabled(isBusy)
+        } header: {
+            Text("Bottles")
+        } footer: {
+            Text("New bottles and redrawn labels arrive on their own when you open the app. No app update needed.")
+        }
+        .listRowBackground(Theme.card)
+    }
+
+    private var isBusy: Bool {
+        switch library.status {
+        case .checking, .fetching: true
+        default: false
+        }
     }
 }

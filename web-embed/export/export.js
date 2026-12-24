@@ -53,6 +53,9 @@ function shape(key) {
   }
   return {
     key,
+    // The whole preset, for the room compiler: an app built before this shape existed lays out
+    // the shelf with it (scene/scene.jsx). Opaque text to the app.
+    layout: JSON.stringify(def),
     height: totalH(def),
     maxR: maxR(def),
     fill: def.fill,
@@ -214,7 +217,30 @@ async function bottle2d(id, full) {
   return c.toDataURL('image/webp', 0.9).split(',')[1];
 }
 
+// --- What each bottle is drawn from, so run.mjs can tell which ones have to be drawn again -----
+const modules = import.meta.glob(['../../src/lib/labels/*.js', '!../../src/lib/labels/*-art.js', '!../../src/lib/labels/index.js'], { eager: true });
+const styleFiles = {};
+for (const [file, m] of Object.entries(modules)) {
+  const keys = [m.styles, m.bands, m.caps, m.tags].flatMap((o) => Object.keys(o || {}));
+  for (const k of new Set([...keys, ...(m.clear || []), ...(m.clearBands || []), ...(m.bigLabels || []), ...(m.bigBands || [])])) {
+    (styleFiles[k] ||= []).push(file.split('/').pop());
+  }
+}
+
+/** { id: { data, styles } }: the catalog entries a bottle is drawn from, and its brand's painter files. */
+function sources() {
+  return Object.fromEntries(
+    exprs.map((e) => {
+      const brand = brands.get(e.brandId);
+      const shape = e.shape || 'classic';
+      const spec = labelSpecOf(e, brand);
+      return [e.id, { data: JSON.stringify([e, brand, shapeOf(shape)]), styles: styleFiles[spec.label?.style] || [] }];
+    })
+  );
+}
+
 window.drunkinExport = {
+  sources,
   bottle2d: async (id) => ({ empty: await bottle2d(id, false), full: await bottle2d(id, true) }),
   ready,
   shapes: () => [...SHAPE_KEYS],

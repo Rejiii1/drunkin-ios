@@ -65,6 +65,11 @@ struct RootView: View {
             }
         }
         .task { await holdSplash() }
+        // New bottles, a moment after opening so it never holds up the bar.
+        .task(id: phase) {
+            guard phase == .active, (try? await Task.sleep(for: .seconds(3))) != nil else { return }
+            Task { await BottleLibrary.shared.refresh() }
+        }
         .onChange(of: gate.barReady) { _, ready in
             if ready { liftSplash() }
         }
