@@ -111,4 +111,25 @@ final class SharingTests: XCTestCase {
         XCTAssertTrue(store.loadAll().isEmpty)
         store.deleteAll()
     }
+
+    @MainActor
+    func testEditsReachTheDiskTogetherAndOnTheWayOut() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = TastingStore(directory: dir)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+        let model = AppModel(store: store, defaults: defaults)
+        let id = model.createTasting(title: "Sample night", subtitle: "", yourName: "Ana", template: .bourbonBasics)
+        // Someone still to score keeps the pour hidden, so its score can change.
+        model.addTaster(id, name: "Ben")
+        let pour = try XCTUnwrap(model.tastings[id]?.allPours.first?.pour.id)
+        for n in 1...5 { model.edit(id, pour: pour) { $0.score = n } }
+        model.edit(id, pour: pour) { $0.notes = "Oak" }
+        model.flush()
+        XCTAssertEqual(store.loadAll().first?.myEntry(pour)?.notes, "Oak")
+        XCTAssertEqual(store.loadAll().first?.myEntry(pour)?.score, 5)
+        model.delete(id)
+        model.flush()
+        XCTAssertTrue(store.loadAll().isEmpty)
+        store.deleteAll()
+    }
 }

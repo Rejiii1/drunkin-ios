@@ -132,24 +132,39 @@ struct WebImportSummary: Equatable {
 /// The web app writes dates as `YYYY-MM-DD`, SQLite `YYYY-MM-DD HH:MM:SS` (UTC)
 /// or ISO 8601.
 enum WebDate {
-    static func parse(_ s: String?) -> Date? {
-        guard let s = s?.trimmingCharacters(in: .whitespaces), !s.isEmpty else { return nil }
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = iso.date(from: s) { return d }
-        iso.formatOptions = [.withInternetDateTime]
-        if let d = iso.date(from: s) { return d }
+    // Making a formatter costs far more than using one, and an import reads thousands of dates.
+    private static let isoFraction = iso([.withInternetDateTime, .withFractionalSeconds])
+    private static let isoPlain = iso([.withInternetDateTime])
+    private static let sqlite = format("yyyy-MM-dd HH:mm:ss", utc: true)
+    private static let minutes = format("yyyy-MM-dd'T'HH:mm", utc: true)
+
+    private static func iso(_ o: ISO8601DateFormatter.Options) -> ISO8601DateFormatter {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = o
+        return f
+    }
+
+    private static func format(_ s: String, utc: Bool) -> DateFormatter {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "UTC")
-        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        if let d = f.date(from: s) { return d }
-        f.dateFormat = "yyyy-MM-dd'T'HH:mm"
-        if let d = f.date(from: s) { return d }
+        f.timeZone = utc ? TimeZone(identifier: "UTC") : .current
+        f.dateFormat = s
+        return f
+    }
+
+    static func parse(_ s: String?) -> Date? {
+        guard let s = s?.trimmingCharacters(in: .whitespaces), !s.isEmpty else { return nil }
         // A bare date means that day, at noon local time (as the web app reads it).
-        f.timeZone = .current
-        f.dateFormat = "yyyy-MM-dd HH:mm"
-        return f.date(from: s + " 12:00")
+        if s.count == 10, let d = day(s) { return d }
+        return sqlite.date(from: s) ?? isoFraction.date(from: s) ?? isoPlain.date(from: s) ?? minutes.date(from: s) ?? day(s)
+    }
+
+    private static func day(_ s: String) -> Date? {
+        let parts = s.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3, s.count == 10, (1...12).contains(parts[1]), (1...31).contains(parts[2]) else { return nil }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = .current
+        return cal.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
     }
 }
 
@@ -378,6 +393,13 @@ struct BarBackup: Codable {
     var flights: [FlightValue] = []
     var blends: [BlendValue] = []
     var blantonsLetters = ""
+    // Added later, so older backups don't have them.
+    var pantry: [String]?
+    var cocktails: [Recipe]?
+    var favorites: [String]?
+    var defaultPour: Double?
+    /// Your bottle photos (JPEG), by bottle id.
+    var photos: [String: Data]?
 }
 
 extension BarStore {
@@ -388,8 +410,15 @@ extension BarStore {
             return BarBackup.Edit(kind: kind, key: key, json: e.json ?? "", removed: e.removed)
         }
         let d = data
-        let backup = BarBackup(edits: edits, bottles: d.bottles, pours: d.pours, people: d.people, wishes: d.wishes,
+        var backup = BarBackup(edits: edits, bottles: d.bottles, pours: d.pours, people: d.people, wishes: d.wishes,
                                flights: d.flights, blends: d.blends, blantonsLetters: d.blantonsLetters)
+        backup.pantry = pantry.sorted()
+        backup.cocktails = customCocktails
+        backup.favorites = favoriteCocktails.sorted()
+        backup.defaultPour = defaultPourOz
+        var photos: [String: Data] = [:]
+        for b in d.bottles where b.hasPhoto { photos[b.id] = photo(bottle: b.id) }
+        backup.photos = photos
         return try BarJSON.encoder.encode(backup)
     }
 
@@ -429,6 +458,7 @@ extension BarStore {
             r.predicate = NSPredicate(format: "uuid == %@", UUID(uuidString: v.id)! as CVarArg)
             let o = (try? context.fetch(r))?.first ?? NSEntityDescription.insertNewObject(forEntityName: "BarBottle", into: context) as! BarBottle
             BarStore.apply(v.sanitized(), to: o)
+            if let raw = b.photos?[v.id], let jpeg = ImageTools.photoJPEG(from: raw) { o.photo = jpeg }
             sum.bottles += 1
         }
         for v in b.pours.prefix(BarLimits.pours) where UUID(uuidString: v.id) != nil {
@@ -476,8 +506,30 @@ extension BarStore {
             o.ml = bl.ml.isFinite ? max(0, min(5_000, bl.ml)) : 0
             o.at = Sanitize.date(bl.at)
         }
-        if !b.blantonsLetters.isEmpty { setBlantonsLetters(b.blantonsLetters) }
+        if !b.blantonsLetters.isEmpty { setSettingQuietly("blantonsLetters", Derive.blantonsMask(b.blantonsLetters)) }
+        if let have = b.pantry {
+            setListQuietly("pantry", Array(Set(have).filter { Cocktails.ingredientByID[$0] != nil }.sorted().prefix(200)))
+        }
+        if let mine = b.cocktails {
+            // Yours by the same id are replaced; others you've added since stay.
+            var list = customCocktails
+            for r in mine.prefix(200) {
+                let others = Set(Cocktails.book.recipes.map(\.id) + list.filter { $0.id != r.id }.map(\.id))
+                guard let c = Cocktails.clean(r, taken: others) else { continue }
+                if let i = list.firstIndex(where: { $0.id == c.id }) { list[i] = c } else { list.append(c) }
+            }
+            setListQuietly("cocktails", Array(list.prefix(200)))
+        }
+        if let liked = b.favorites {
+            setListQuietly("cocktailFavorites", Set(liked.prefix(1_000).map { Sanitize.id($0) }).union(favoriteCocktails).filter { !$0.isEmpty }.sorted())
+        }
+        if let oz = b.defaultPour, oz.isFinite { setSettingQuietly("defaultPour", String(min(4, max(0.25, oz)))) }
         commit()
         return sum
+    }
+
+    private func setListQuietly<T: Encodable>(_ key: String, _ list: [T]) {
+        guard let d = try? BarJSON.encoder.encode(list) else { return }
+        setSettingQuietly(key, String(decoding: d, as: UTF8.self))
     }
 }

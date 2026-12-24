@@ -44,6 +44,33 @@ struct BottleValue: Codable, Identifiable, Hashable {
     var age: Double?
 }
 
+extension BottleValue {
+    /// Makes the level and dates agree with the status after it's been changed
+    /// by hand: a sealed bottle is full and was never opened, one back on the
+    /// shelf isn't finished any more, a finished one is empty. One that was
+    /// gifted, traded or sold keeps what was in it.
+    mutating func settle(now: Date = Date()) {
+        switch status {
+        case .sealed:
+            fill = 1
+            openedAt = nil
+            killedAt = nil
+            exit = ""
+            exitNote = ""
+            exitPrice = nil
+        case .open:
+            openedAt = openedAt ?? now
+            killedAt = nil
+            exit = ""
+            exitNote = ""
+            exitPrice = nil
+        case .empty:
+            killedAt = killedAt ?? now
+            if exit.isEmpty { fill = 0 }
+        }
+    }
+}
+
 struct PourValue: Codable, Identifiable, Hashable {
     var id = UUID().uuidString
     var legacyID: Int?
@@ -133,6 +160,9 @@ struct BlendValue: Codable, Hashable {
 
 /// Everything, as the web app's `data` object.
 struct BarData {
+    /// Goes up whenever anything here changes, so views that are costly to
+    /// rebuild (the 3D bar) can tell without comparing it all.
+    var revision = 0
     var companies: [CompanyInfo] = []
     var brands: [BrandInfo] = []
     var expressions: [ExpressionInfo] = []
@@ -150,11 +180,13 @@ struct BarData {
     private(set) var expressionByID: [String: ExpressionInfo] = [:]
     private(set) var bottleByID: [String: BottleValue] = [:]
 
-    mutating func reindex() {
+    /// `catalog`: false when only bottles or pours changed.
+    mutating func reindex(catalog: Bool = true) {
+        bottleByID = Dictionary(bottles.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
+        guard catalog else { return }
         companyByID = Dictionary(companies.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
         brandByID = Dictionary(brands.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
         expressionByID = Dictionary(expressions.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
-        bottleByID = Dictionary(bottles.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
     }
 
     func expression(_ id: String?) -> ExpressionInfo? { id.flatMap { expressionByID[$0] } }
@@ -252,7 +284,11 @@ enum Derive {
                                         open: open, backups: sealed.filter { $0.id != front.id }, bottles: bottles,
                                         stats: stats[exprID]))
         }
-        r.entries.sort { data.fullName($0.expr).localizedCaseInsensitiveCompare(data.fullName($1.expr)) == .orderedAscending }
+        let names = Dictionary(r.entries.map { ($0.id, data.fullName($0.expr)) }, uniquingKeysWith: { a, _ in a })
+        r.entries.sort {
+            let c = (names[$0.id] ?? "").localizedCaseInsensitiveCompare(names[$1.id] ?? "")
+            return c == .orderedSame ? $0.id < $1.id : c == .orderedAscending
+        }
         let gone: ([BottleValue]) -> [GoneBottle] = { list in
             list.compactMap { b in
                 data.expressionByID[b.expressionID].map { GoneBottle(bottle: b, expr: $0, brand: data.brand(of: $0)) }
@@ -266,14 +302,15 @@ enum Derive {
 
     /// Search over name, brand, company, distillery, type and tasting notes.
     static func matches(_ e: ShelfEntry, _ query: String) -> Bool {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return true }
+        let words = CatalogIndex.words(query)
+        guard !words.isEmpty else { return true }
         let x = e.expr
         let hay = [x.name, e.brand?.name, e.company?.name, x.distillery, x.kind.label, x.nose, x.palate, x.finishNotes,
                    x.blurb, x.mashBill, x.finish, e.front.pick, e.front.barrel, x.batch, x.batch.map { Batches.code($0) }]
-            .compactMap { $0?.lowercased() }
+            .compactMap { $0 }
             .joined(separator: " ")
-        return q.split(separator: " ").allSatisfy { hay.contains($0) }
+        let text = CatalogIndex.fold(hay)
+        return words.allSatisfy { text.contains($0) }
     }
 
     static let blantons = Array("BLANTONS")

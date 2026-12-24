@@ -27,7 +27,7 @@ struct CocktailsView: View {
     @State private var pantryOpen = false
 
     var body: some View {
-        let menu = Cocktails.menu(bar.shelf.entries, pantry: bar.pantry, recipes: bar.allCocktails, favorites: bar.favoriteCocktails)
+        let menu = bar.cocktailMenu
         let filter = CocktailFilter(rawValue: filterRaw) ?? .ready
         let shown = visible(menu, filter: filter)
         List {
@@ -241,7 +241,7 @@ struct MenuRow: View {
             ZStack(alignment: .bottomTrailing) {
                 BottleThumb(expr: b.entry.expr, brand: b.entry.brand, bottle: b.entry.front, height: 52)
                 if !item.uses.isEmpty {
-                    Text("+\(item.uses.count)").font(.caption2.weight(.bold)).foregroundStyle(.black)
+                    Text("+\(item.uses.count)").font(.caption2.weight(.bold)).foregroundStyle(Theme.onAmber)
                         .padding(.horizontal, 4).background(Theme.amber, in: Capsule()).offset(x: 6, y: 2)
                 }
             }
@@ -257,7 +257,7 @@ struct MenuRow: View {
         } else if item.ready {
             Text(MenuRow.withLine(item, bar.data)).font(.caption).foregroundStyle(Theme.amber.opacity(0.9)).lineLimit(1)
         } else {
-            Text("Need \(item.missing.map(Cocktails.label).joined(separator: ", "))").font(.caption).foregroundStyle(.red.opacity(0.75)).lineLimit(1)
+            Text("Need \(item.missing.map(Cocktails.label).joined(separator: ", "))").font(.caption).foregroundStyle(Theme.alert).lineLimit(1)
         }
     }
 
@@ -292,7 +292,7 @@ struct RecipeView: View {
     }
 
     private func content(_ r: Recipe) -> some View {
-        let entries = bar.shelf.entries.filter(Cocktails.isLive)
+        let entries = bar.shelf.entries
         let fits = Cocktails.bottles(for: r, entries, limit: 30)
         let baseEntry = fits.first { $0.entry.expr.id == base }?.entry ?? fits.first?.entry
         let parts = Cocktails.parts(r, base: baseEntry, n: servings, picks: pickEntries(entries), entries: entries)
@@ -320,7 +320,7 @@ struct RecipeView: View {
                     Label(servings > 1 ? "Make \(servings) \(r.name)s" : "Make a \(r.name)", systemImage: "wineglass.fill")
                         .font(.headline).frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent).tint(Theme.amber).foregroundStyle(.black)
+                .buttonStyle(.borderedProminent).tint(Theme.amber).foregroundStyle(Theme.onAmber)
                 .disabled(parts.isEmpty)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
@@ -483,12 +483,12 @@ private struct SpecRow: View {
             Button { bar.togglePantry(line.id) } label: {
                 Label("In the pantry", systemImage: "checkmark.circle.fill").font(.caption)
             }
-            .buttonStyle(.plain).foregroundStyle(.green.opacity(0.8))
+            .buttonStyle(.plain).foregroundStyle(Theme.moss)
         } else {
             Button { bar.togglePantry(line.id) } label: {
                 Label(Cocktails.onShelf(line.id) ? "Not on the shelf · I have it" : "Not in the pantry · I have it", systemImage: "plus.circle").font(.caption)
             }
-            .buttonStyle(.plain).foregroundStyle(line.optional ? Theme.muted : .red.opacity(0.8))
+            .buttonStyle(.plain).foregroundStyle(line.optional ? Theme.muted : Theme.alert)
         }
     }
 }
@@ -527,18 +527,21 @@ struct MixSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                if recipe == nil { nameSection }
-                bottlesSection
-                Section {
-                    WhoPicker(personID: $personID)
-                } header: { Text("Who it's for") } footer: {
-                    if personID != nil { Text("Their drink comes out of the bottles but stays out of your stats.") }
+                Group {
+                    if recipe == nil { nameSection }
+                    bottlesSection
+                    Section {
+                        WhoPicker(personID: $personID)
+                    } header: { Text("Who it's for") } footer: {
+                        if personID != nil { Text("Their drink comes out of the bottles but stays out of your stats.") }
+                    }
+                    ratingSection
+                    Section("Notes") {
+                        TextField("How it came out", text: $notes, axis: .vertical).lineLimit(2...6)
+                        DatePicker("When", selection: $when, in: ...Date())
+                    }
                 }
-                ratingSection
-                Section("Notes") {
-                    TextField("How it came out", text: $notes, axis: .vertical).lineLimit(2...6)
-                    DatePicker("When", selection: $when, in: ...Date())
-                }
+                .listRowBackground(Theme.card)
             }
             .screen()
             .navigationTitle(title)
@@ -644,7 +647,7 @@ private struct MixPartRow: View {
             BottleThumb(expr: part.expr, brand: bar.data.brand(of: part.expr), bottle: shown, height: 48)
             VStack(alignment: .leading, spacing: 3) {
                 Text(bar.data.fullName(part.expr)).font(.subheadline.weight(.medium)).foregroundStyle(Theme.cream).lineLimit(1)
-                Text(detail).font(.caption).foregroundStyle(short ? .red.opacity(0.8) : Theme.muted).monospacedDigit()
+                Text(detail).font(.caption).foregroundStyle(short ? Theme.alert : Theme.muted).monospacedDigit()
                 Stepper(Cocktails.ozText(part.oz), value: $part.oz, in: 0...16, step: 0.25)
                     .font(.caption.weight(.semibold)).foregroundStyle(Theme.amber)
                     .disabled(skipped)
@@ -655,7 +658,7 @@ private struct MixPartRow: View {
             if part.key.hasPrefix("extra-") {
                 Button("Remove", role: .destructive, action: remove)
             } else if part.key != "base" {
-                Button(skipped ? "Use" : "Skip", action: toggle).tint(skipped ? .green : .gray)
+                Button(skipped ? "Use" : "Skip", action: toggle).tint(skipped ? Theme.moss : Theme.brass)
             }
         }
         .contextMenu {
@@ -782,7 +785,7 @@ struct PantryView: View {
 
     var body: some View {
         NavigationStack {
-            let menu = Cocktails.menu(bar.shelf.entries, pantry: bar.pantry, recipes: bar.allCocktails, favorites: bar.favoriteCocktails)
+            let menu = bar.cocktailMenu
             List {
                 Section {
                     Text("Bottles on your shelf already count. Tick what else you keep around.")
@@ -883,32 +886,35 @@ struct RecipeEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    TextField("Name", text: $recipe.name).textInputAutocapitalization(.words)
-                    TextField("One line about it", text: $recipe.blurb)
-                }
-                Section("Base") {
-                    Picker("Spirit", selection: $baseKey) {
-                        ForEach(Cocktails.baseChoices, id: \.key) { Text($0.label).tag($0.key) }
+                Group {
+                    Section {
+                        TextField("Name", text: $recipe.name).textInputAutocapitalization(.words)
+                        TextField("One line about it", text: $recipe.blurb)
                     }
-                    Stepper("Pour \(Cocktails.ozText(recipe.oz))", value: $recipe.oz, in: 0.25...4, step: 0.25)
-                }
-                Section {
-                    ForEach($lines) { $l in LineEditor(line: $l.line) }
-                        .onDelete { lines.remove(atOffsets: $0) }
-                        .onMove { lines.move(fromOffsets: $0, toOffset: $1) }
-                    Button { addingLine = true } label: { Label("Add an ingredient", systemImage: "plus") }
-                } header: { Text("Everything else") } footer: {
-                    Text("Bottles on the shelf (vermouth, liqueurs) pour out when you make it. Bitters and citrus come from the pantry.")
-                }
-                Section("How") {
-                    Picker("Method", selection: $recipe.method) {
-                        ForEach(Cocktails.methods, id: \.key) { Text($0.label).tag($0.key) }
+                    Section("Base") {
+                        Picker("Spirit", selection: $baseKey) {
+                            ForEach(Cocktails.baseChoices, id: \.key) { Text($0.label).tag($0.key) }
+                        }
+                        Stepper("Pour \(Cocktails.ozText(recipe.oz))", value: $recipe.oz, in: 0.25...4, step: 0.25)
                     }
-                    TextField("Glass", text: $recipe.glass)
-                    TextField("Garnish", text: $recipe.garnish)
-                    TextField("Steps, one per line", text: $stepsText, axis: .vertical).lineLimit(3...10)
+                    Section {
+                        ForEach($lines) { $l in LineEditor(line: $l.line) }
+                            .onDelete { lines.remove(atOffsets: $0) }
+                            .onMove { lines.move(fromOffsets: $0, toOffset: $1) }
+                        Button { addingLine = true } label: { Label("Add an ingredient", systemImage: "plus") }
+                    } header: { Text("Everything else") } footer: {
+                        Text("Bottles on the shelf (vermouth, liqueurs) pour out when you make it. Bitters and citrus come from the pantry.")
+                    }
+                    Section("How") {
+                        Picker("Method", selection: $recipe.method) {
+                            ForEach(Cocktails.methods, id: \.key) { Text($0.label).tag($0.key) }
+                        }
+                        TextField("Glass", text: $recipe.glass)
+                        TextField("Garnish", text: $recipe.garnish)
+                        TextField("Steps, one per line", text: $stepsText, axis: .vertical).lineLimit(3...10)
+                    }
                 }
+                .listRowBackground(Theme.card)
             }
             .screen()
             .navigationTitle(recipe.id.isEmpty ? "New recipe" : "Edit recipe")
@@ -1027,7 +1033,7 @@ struct CocktailsForBottle: View {
     @Environment(BarStore.self) private var bar
 
     var body: some View {
-        let list = Cocktails.recipes(for: entry, pantry: bar.pantry, entries: bar.shelf.entries, recipes: bar.allCocktails, favorites: bar.favoriteCocktails, limit: 5)
+        let list = Array(bar.cocktails(for: entry).prefix(5))
         if !list.isEmpty {
             Section {
                 ForEach(list, id: \.recipe.id) { x in
@@ -1035,7 +1041,7 @@ struct CocktailsForBottle: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(x.recipe.name).foregroundStyle(Theme.cream)
                             Text(x.missing.isEmpty ? x.why : "Need \(x.missing.map(Cocktails.label).joined(separator: ", "))")
-                                .font(.caption).foregroundStyle(x.missing.isEmpty ? Theme.muted : .red.opacity(0.75)).lineLimit(1)
+                                .font(.caption).foregroundStyle(x.missing.isEmpty ? Theme.muted : Theme.alert).lineLimit(1)
                         }
                     }
                 }
@@ -1055,8 +1061,7 @@ struct RecipeQuickPick: View {
     @Environment(BarStore.self) private var bar
 
     var body: some View {
-        let list = Cocktails.recipes(for: entry, pantry: bar.pantry, entries: bar.shelf.entries, recipes: bar.allCocktails, favorites: bar.favoriteCocktails, limit: 8)
-            .filter(\.asBase)
+        let list = bar.cocktails(for: entry).filter(\.asBase)
         if !list.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -1074,7 +1079,7 @@ struct CocktailPickSection: View {
     @Environment(BarStore.self) private var bar
 
     var body: some View {
-        let menu = Cocktails.menu(bar.shelf.entries, pantry: bar.pantry, recipes: bar.allCocktails, favorites: bar.favoriteCocktails)
+        let menu = bar.cocktailMenu
         Section("Or mix something") {
             if let t = Cocktails.tonight(menu) { TonightCard(item: t) }
             NavigationLink(value: BarRoute.cocktails) {

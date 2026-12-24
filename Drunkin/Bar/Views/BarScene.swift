@@ -4,15 +4,16 @@ import WebKit
 
 /// The web app's 3D back bar and spinning bottle (three.js), bundled into the
 /// app at build time from the private web repo (web-embed/build.sh) and run in
-/// a WKWebView. Builds without that bundle (CI tests, forks) fall back to the
-/// native list and 2D bottles.
+/// a WKWebView. Only the fallback when the native bar (NativeBackBarView)
+/// can't be drawn; builds without the bundle (CI tests, forks) use the list
+/// and 2D bottles.
 enum BarScene {
     static let scheme = "drunkin-bar"
-    static var bundleURL: URL? { Bundle.main.url(forResource: "BarScene", withExtension: nil) }
-    static var isAvailable: Bool {
+    static let bundleURL: URL? = Bundle.main.url(forResource: "BarScene", withExtension: nil)
+    static let isAvailable: Bool = {
         guard let u = bundleURL else { return false }
         return FileManager.default.fileExists(atPath: u.appendingPathComponent("index.html").path)
-    }
+    }()
 
     /// The bar in the web app's data shape (shared/derive.js reads this).
     static func payload(_ d: BarData) -> [String: Any] {
@@ -139,14 +140,6 @@ struct BarSceneView: UIViewRepresentable {
         config.setURLSchemeHandler(BarSceneSchemeHandler(), forURLScheme: BarScene.scheme)
         config.userContentController.add(WeakHandler(context.coordinator), name: "drunkin")
         config.allowsInlineMediaPlayback = true
-        // WKWebView holds page rendering to about 60 fps unless told otherwise;
-        // Safari runs the web app at the display's full rate. Private switch,
-        // checked before use so a future iOS without it just stays at 60.
-        let sel = NSSelectorFromString("_setPreferPageRenderingUpdatesNear60FPSEnabled:")
-        if config.preferences.responds(to: sel) {
-            typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
-            unsafeBitCast(config.preferences.method(for: sel), to: Setter.self)(config.preferences, sel, false)
-        }
         let web = WKWebView(frame: .zero, configuration: config)
         web.isOpaque = false
         web.backgroundColor = UIColor(red: 0.055, green: 0.043, blue: 0.035, alpha: 1)
@@ -176,7 +169,7 @@ struct BarSceneView: UIViewRepresentable {
         var parent: BarSceneView
         weak var web: WKWebView?
         private var ready = false
-        private var sentData: BarData.Fingerprint?
+        private var sentData: Int?
         private var sentState = ""
 
         init(_ parent: BarSceneView) { self.parent = parent }
@@ -219,7 +212,7 @@ struct BarSceneView: UIViewRepresentable {
                 patch["view"] = "detail"
                 patch["detail"] = ["exprId": exprID, "bottleId": bottleID ?? NSNull()] as [String: Any]
             }
-            let fp = parent.data.fingerprint
+            let fp = parent.data.revision
             let state = Coordinator.json(patch) ?? ""
             let dataChanged = fp != sentData
             if !dataChanged && state == sentState { return }
@@ -240,24 +233,5 @@ struct BarSceneView: UIViewRepresentable {
         func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
             target?.userContentController(c, didReceive: m)
         }
-    }
-}
-
-extension BarData {
-    /// Cheap change detector for what the 3D scene draws.
-    struct Fingerprint: Hashable {
-        var bottles: [BottleValue]
-        var expressions: Int
-        var brands: Int
-        var letters: String
-        var pours: Int
-    }
-
-    var fingerprint: Fingerprint {
-        var h = Hasher()
-        for e in expressions { h.combine(e) }
-        var hb = Hasher()
-        for b in brands { hb.combine(b) }
-        return Fingerprint(bottles: bottles, expressions: h.finalize(), brands: hb.finalize(), letters: blantonsLetters, pours: pours.count)
     }
 }

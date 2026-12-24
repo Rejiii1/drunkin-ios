@@ -78,9 +78,9 @@ final class PourLogTests: XCTestCase {
 
     func testCatalogSearchPutsAWhiskeyBeforeItsBatches() {
         let s = store()
-        XCTAssertTrue(PourLog.search(s.data, "  ").isEmpty)
+        XCTAssertTrue(s.catalogIndex.search("  ", limit: 40).isEmpty)
         guard let batch = s.data.expressions.first(where: { !Batches.isListed($0) }), let base = s.data.expression(batch.line) else { return XCTFail("no lines in the catalog") }
-        let hits = PourLog.search(s.data, s.data.fullName(base), limit: 200)
+        let hits = s.catalogIndex.search(s.data.fullName(base), limit: 200)
         XCTAssertTrue(hits.contains { $0.id == base.id })
         let firstBatch = hits.firstIndex { !Batches.isListed($0) } ?? hits.count
         XCTAssertTrue(hits[firstBatch...].allSatisfy { !Batches.isListed($0) })

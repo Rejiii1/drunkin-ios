@@ -19,14 +19,27 @@ final class BarStore {
     private(set) var customCocktails: [Recipe] = []
     private(set) var favoriteCocktails: Set<String> = []
 
+    /// Set when a save didn't take, for the app to say so (RootView).
+    var saveError: String?
+
+    /// Lookups built with each snapshot, so rows and pages don't scan every pour.
+    @ObservationIgnored private var mixPartsByLead: [String: [PourValue]] = [:]
+    @ObservationIgnored private var bottlesByExpression: [String: [BottleValue]] = [:]
+    @ObservationIgnored private var entryByExpression: [String: ShelfEntry] = [:]
+    @ObservationIgnored private var menuCache: [MenuItem]?
+    @ObservationIgnored private var suggestionCache: [String: [CocktailSuggestion]] = [:]
+    @ObservationIgnored private var catalogIndexCache: CatalogIndex?
+    /// Every setting, read with the snapshot (`setting` used to fetch each time).
+    private var settings: [String: String] = [:]
+
     init(persistence: BarPersistence) {
         self.persistence = persistence
         reload()
         placeBatches()
         observer = NotificationCenter.default.addObserver(
             forName: .NSManagedObjectContextObjectsDidChange, object: persistence.context, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.scheduleReload() }
+        ) { [weak self] note in
+            MainActor.assumeIsolated { self?.changed(note) }
         }
     }
 
@@ -36,7 +49,25 @@ final class BarStore {
 
     // MARK: Snapshot
 
+    /// The kinds of record that changed since `data` was last built. Only
+    /// those are read again: logging a pour doesn't merge the whole catalog.
+    @ObservationIgnored private var dirty = Set<String>()
     @ObservationIgnored private var reloadPending = false
+    private static let kinds: Set<String> = ["BarCatalogEdit", "BarBottle", "BarPour", "BarPerson", "BarWish", "BarFlight", "BarBlendPart", "BarSetting"]
+
+    /// Our own writes land here too, but `commit` has read them back by the
+    /// time the delayed reload runs, which then has nothing to do.
+    private func changed(_ note: Notification) {
+        let info = note.userInfo ?? [:]
+        if info[NSInvalidatedAllObjectsKey] != nil {
+            dirty = Self.kinds
+        } else {
+            for key in [NSInsertedObjectsKey, NSUpdatedObjectsKey, NSDeletedObjectsKey, NSRefreshedObjectsKey, NSInvalidatedObjectsKey] {
+                for o in info[key] as? Set<NSManagedObject> ?? [] { if let n = o.entity.name { dirty.insert(n) } }
+            }
+        }
+        if !dirty.isEmpty { scheduleReload() }
+    }
 
     /// iCloud imports arrive as bursts of small saves; rebuild once per burst,
     /// so the 3D bar isn't handed a new bar dozens of times a second.
@@ -46,12 +77,75 @@ final class BarStore {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             guard let self else { return }
             self.reloadPending = false
-            self.reload()
+            guard !self.dirty.isEmpty else { return }
+            self.reload(self.dirty)
         }
     }
 
-    func reload() {
-        var d = BarData()
+    func reload() { reload(Self.kinds) }
+
+    private func reload(_ kinds: Set<String>) {
+        dirty.subtract(kinds)
+        var d = data
+        if kinds.contains("BarCatalogEdit") { readCatalog(into: &d) }
+        if kinds.contains("BarBottle") {
+            // A fixed order: Core Data promises none, and the shelf (and the
+            // room saved for it) shouldn't shuffle between launches.
+            d.bottles = fetch(BarBottle.self).map(BarStore.value).sorted {
+                let a = $0.createdAt ?? .distantPast, b = $1.createdAt ?? .distantPast
+                return a != b ? a < b : $0.id < $1.id
+            }
+        }
+        if kinds.contains("BarPour") {
+            d.pours = fetch(BarPour.self).map(BarStore.value).sorted { $0.pouredAt != $1.pouredAt ? $0.pouredAt > $1.pouredAt : $0.id < $1.id }
+        }
+        if kinds.contains("BarPerson") { d.people = fetch(BarPerson.self).map(BarStore.value).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending } }
+        if kinds.contains("BarWish") {
+            d.wishes = fetch(BarWish.self).map(BarStore.value).sorted {
+                let a = $0.createdAt ?? .distantPast, b = $1.createdAt ?? .distantPast
+                return a != b ? a > b : $0.id < $1.id
+            }
+        }
+        if kinds.contains("BarFlight") {
+            d.flights = fetch(BarFlight.self).compactMap(BarStore.value).sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
+        }
+        if kinds.contains("BarBlendPart") { d.blends = fetch(BarBlendPart.self).map(BarStore.value) }
+        if kinds.contains("BarSetting") {
+            var newest: [String: BarSetting] = [:]
+            for o in fetch(BarSetting.self) {
+                guard let k = o.key else { continue }
+                if let n = newest[k], (n.updatedAt ?? .distantPast) >= (o.updatedAt ?? .distantPast) { continue }
+                newest[k] = o
+            }
+            settings = newest.compactMapValues(\.json)
+            d.blantonsLetters = Derive.blantonsMask(settings["blantonsLetters"] ?? "")
+            let shelfItems = Set(jsonSetting("pantry", [String].self) ?? [])
+            if shelfItems != pantry { pantry = shelfItems }
+            let mine = jsonSetting("cocktails", [Recipe].self) ?? []
+            if mine != customCocktails { customCocktails = mine }
+            let liked = Set(jsonSetting("cocktailFavorites", [String].self) ?? [])
+            if liked != favoriteCocktails { favoriteCocktails = liked }
+        }
+        menuCache = nil
+        suggestionCache.removeAll()
+        // A setting (a favorite, the pantry) changes nothing else on screen.
+        if kinds == ["BarSetting"], d.blantonsLetters == data.blantonsLetters { return }
+        d.revision = data.revision + 1
+        d.reindex(catalog: kinds.contains("BarCatalogEdit"))
+        if kinds.contains("BarCatalogEdit") { catalogIndexCache = nil }
+        mixPartsByLead = Dictionary(grouping: d.pours.filter { $0.mixID != nil }, by: { $0.mixID ?? "" })
+        bottlesByExpression = Dictionary(grouping: d.bottles, by: \.expressionID)
+        if !kinds.isDisjoint(with: ["BarCatalogEdit", "BarBottle", "BarPour"]) {
+            let s = Derive.shelf(d)
+            entryByExpression = Dictionary(s.entries.map { ($0.expr.id, $0) }, uniquingKeysWith: { a, _ in a })
+            data = d
+            shelf = s
+        } else {
+            data = d
+        }
+    }
+
+    private func readCatalog(into d: inout BarData) {
         let edits = fetch(BarCatalogEdit.self)
         let catalog = Catalog.bundled
         d.companies = BarStore.merge(catalog.companies, edits, kind: "company")
@@ -75,19 +169,40 @@ final class BarStore {
             return e
         }
         d.collections = BarStore.merge(catalog.collections, edits, kind: "collection")
-        d.bottles = fetch(BarBottle.self).map(BarStore.value)
-        d.pours = fetch(BarPour.self).map(BarStore.value).sorted { $0.pouredAt > $1.pouredAt }
-        d.people = fetch(BarPerson.self).map(BarStore.value)
-        d.wishes = fetch(BarWish.self).map(BarStore.value)
-        d.flights = fetch(BarFlight.self).compactMap(BarStore.value).sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
-        d.blends = fetch(BarBlendPart.self).map(BarStore.value)
-        d.blantonsLetters = Derive.blantonsMask(setting("blantonsLetters") ?? "")
-        d.reindex()
-        data = d
-        shelf = Derive.shelf(d)
-        pantry = Set(jsonSetting("pantry", [String].self) ?? [])
-        customCocktails = jsonSetting("cocktails", [Recipe].self) ?? []
-        favoriteCocktails = Set(jsonSetting("cocktailFavorites", [String].self) ?? [])
+    }
+
+    /// The shelf entry of a whiskey you have.
+    func entry(_ exprID: String) -> ShelfEntry? { entryByExpression[exprID] }
+
+    /// Every bottle of a whiskey, finished ones included.
+    func bottles(of exprID: String) -> [BottleValue] { bottlesByExpression[exprID] ?? [] }
+
+    /// Every drink against your shelf and pantry, worked out once per change to
+    /// the bar (it's the heaviest sum in the app) however often it's drawn.
+    var cocktailMenu: [MenuItem] {
+        let entries = shelf.entries, recipes = allCocktails, have = pantry, liked = favoriteCocktails
+        if let m = menuCache { return m }
+        let m = Cocktails.menu(entries, pantry: have, recipes: recipes, favorites: liked)
+        menuCache = m
+        return m
+    }
+
+    /// Drinks this bottle is good in, best first.
+    func cocktails(for entry: ShelfEntry) -> [CocktailSuggestion] {
+        let entries = shelf.entries, recipes = allCocktails, have = pantry, liked = favoriteCocktails
+        if let c = suggestionCache[entry.id] { return c }
+        let c = Cocktails.recipes(for: entry, pantry: have, entries: entries, recipes: recipes, favorites: liked)
+        suggestionCache[entry.id] = c
+        return c
+    }
+
+    /// The catalog in name order with its search text, for the add screens.
+    var catalogIndex: CatalogIndex {
+        let d = data
+        if let c = catalogIndexCache { return c }
+        let c = CatalogIndex(d)
+        catalogIndexCache = c
+        return c
     }
 
     private static func merge<T: Codable & Identifiable>(_ bundled: [T], _ edits: [BarCatalogEdit], kind: String) -> [T] where T.ID == String {
@@ -191,11 +306,29 @@ final class BarStore {
         placeBatches()
     }
 
+    /// Several new bottles in one save.
+    func add(_ bottles: [BottleValue]) {
+        batch { for b in bottles { save(b) } }
+        placeBatches()
+    }
+
+    /// Your own order for a company's bottles: each whiskey's `sort`.
+    func setOrder(_ ids: [String]) {
+        batch {
+            for (i, id) in ids.enumerated() {
+                guard var e = data.expressionByID[id], e.sort != i else { continue }
+                e.sort = i
+                save(e)
+            }
+        }
+    }
+
     /// A bottle on a line's base whose batch (or a pick that is a batch code: "26C")
     /// the catalog knows goes on that batch's expression, its pours with it
     /// (Logic/Batches.swift). Runs at launch and after every bottle save, so a batch
     /// entered by hand finds its place once the catalog adds it.
     func placeBatches() {
+        guard batching == 0 else { return }
         var changed = false
         for o in fetch(BarBottle.self) {
             // Bottles bought before their base had a line, when the base was
@@ -227,10 +360,30 @@ final class BarStore {
         }
     }
 
+    /// Undoes opening, finishing or parting with a bottle: it goes back exactly as `b` has it.
+    func putBack(_ b: BottleValue) {
+        updateBottle(b.id) {
+            $0.status = b.status
+            $0.fill = b.fill
+            $0.openedAt = b.openedAt
+            $0.killedAt = b.killedAt
+            $0.exit = b.exit
+            $0.isDefault = b.isDefault
+        }
+    }
+
     func deleteBottle(_ id: String) {
         guard let o = object(BarBottle.self, uuid: id) else { return }
         context.delete(o)
         commit()
+    }
+
+    /// Puts back a bottle that was just deleted.
+    func restoreBottle(_ b: BottleValue, photo: Data?) {
+        batch {
+            save(b)
+            if let photo { object(BarBottle.self, uuid: b.id)?.photo = photo }
+        }
     }
 
     func setPhoto(_ jpeg: Data?, bottle id: String) {
@@ -278,13 +431,15 @@ final class BarStore {
     /// Takes back a pour just logged (and the rest of its drink): its bottles
     /// go back exactly as they were in `before`, a sealed one sealed again.
     func undoLog(_ id: String, before: [BottleValue]) {
-        deletePour(id)
-        for b in before {
-            updateBottle(b.id) {
-                $0.status = b.status
-                $0.fill = b.fill
-                $0.openedAt = b.openedAt
-                $0.killedAt = b.killedAt
+        batch {
+            deletePour(id)
+            for b in before {
+                updateBottle(b.id) {
+                    $0.status = b.status
+                    $0.fill = b.fill
+                    $0.openedAt = b.openedAt
+                    $0.killedAt = b.killedAt
+                }
             }
         }
     }
@@ -297,7 +452,7 @@ final class BarStore {
         let out = ([p] + mixParts(of: p.id)).map { q -> (bottle: BottleValue, oz: Double)? in
             if let b = q.bottleID.flatMap({ data.bottleByID[$0] }), b.status != .empty { return (b, q.oz) }
             let id = data.expressionID(of: q)
-            return shelf.entries.first { $0.expr.id == id }.map { ($0.front, q.oz) }
+            return id.flatMap { entryByExpression[$0] }.map { ($0.front, q.oz) }
         }
         // A drink is only offered again when everything in it is still here.
         return out.contains { $0 == nil } ? [] : out.compactMap { $0 }
@@ -318,17 +473,19 @@ final class BarStore {
 
     /// Puts back a pour that was just deleted, with the rest of its drink.
     func restorePours(_ rows: [PourValue]) {
-        for p in rows { logPour(p) }
+        batch { for p in rows { logPour(p) } }
     }
 
-    /// Edits a pour; a changed size moves the bottle's level by the difference.
+    /// Edits a pour; a changed size moves the bottle's level by the difference,
+    /// and one that turns out to have been had somewhere else goes back in.
     func updatePour(_ p: PourValue) {
         guard let o = object(BarPour.self, uuid: p.id) else { return }
         let prev = BarStore.value(o)
         let v = p.sanitized()
-        if !prev.away, v.oz != prev.oz, let bid = prev.bottleID, let bo = object(BarBottle.self, uuid: bid),
+        let took = prev.away ? 0 : prev.oz, takes = v.away ? 0 : v.oz
+        if took != takes, let bid = prev.bottleID, let bo = object(BarBottle.self, uuid: bid),
            bo.status == BottleState.open.rawValue {
-            bo.fill = Sanitize.unit(bo.fill - PourMath.ozToFill(v.oz - prev.oz, ml: Int(bo.sizeML)))
+            bo.fill = Sanitize.unit(bo.fill - PourMath.ozToFill(takes - took, ml: Int(bo.sizeML)))
             bo.updatedAt = Date()
         }
         BarStore.apply(v, to: o)
@@ -503,11 +660,7 @@ final class BarStore {
 
     // MARK: Settings
 
-    func setting(_ key: String) -> String? {
-        let r = NSFetchRequest<BarSetting>(entityName: "BarSetting")
-        r.predicate = NSPredicate(format: "key == %@", key)
-        return (try? context.fetch(r))?.max { ($0.updatedAt ?? .distantPast) < ($1.updatedAt ?? .distantPast) }?.json
-    }
+    func setting(_ key: String) -> String? { settings[key] }
 
     func setSetting(_ key: String, _ value: String) {
         let r = NSFetchRequest<BarSetting>(entityName: "BarSetting")
@@ -533,10 +686,29 @@ final class BarStore {
         commit()
     }
 
+    @ObservationIgnored private var batching = 0
+
+    /// Several writes as one save and one rebuild. Inside, `data` still shows
+    /// the bar as it was before the first of them.
+    func batch(_ work: () -> Void) {
+        batching += 1
+        work()
+        batching -= 1
+        commit()
+    }
+
     func commit() {
-        guard context.hasChanges else { return }
-        do { try context.save() } catch { context.rollback() }
-        reload()
+        guard batching == 0, context.hasChanges else { return }
+        let touched = context.insertedObjects.union(context.updatedObjects).union(context.deletedObjects)
+        var kinds = dirty.union(touched.compactMap(\.entity.name))
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            kinds = Self.kinds
+            saveError = "That change couldn't be saved, so it was undone. Check that your phone has storage free, then try again."
+        }
+        reload(kinds)
     }
 
     // MARK: Mapping
@@ -666,7 +838,8 @@ enum BarJSON {
     }()
 
     static func strings(_ s: String?) -> [String] {
-        guard let s, let a = try? decoder.decode([String].self, from: Data(s.utf8)) else { return [] }
+        // Most pours have no tags; skip the parser for them.
+        guard let s, s.count > 2, let a = try? decoder.decode([String].self, from: Data(s.utf8)) else { return [] }
         return a
     }
 
@@ -714,8 +887,10 @@ extension BarStore {
     }
 
     func deleteCocktail(_ id: String) {
-        setJSONSetting("cocktails", customCocktails.filter { $0.id != id })
-        setJSONSetting("cocktailFavorites", favoriteCocktails.subtracting([id]).sorted())
+        batch {
+            setJSONSetting("cocktails", customCocktails.filter { $0.id != id })
+            setJSONSetting("cocktailFavorites", favoriteCocktails.subtracting([id]).sorted())
+        }
     }
 
     func toggleFavorite(_ id: String) {
@@ -770,7 +945,7 @@ extension BarStore {
 
     /// The other pours in a drink, for its log row.
     func mixParts(of leadID: String) -> [PourValue] {
-        data.pours.filter { $0.mixID == leadID }
+        mixPartsByLead[leadID] ?? []
     }
 
     private func jsonSetting<T: Decodable>(_ key: String, _ type: T.Type) -> T? {

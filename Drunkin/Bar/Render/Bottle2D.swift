@@ -11,15 +11,67 @@ enum Bottle2D {
     static let scale: CGFloat = 125
     static let aspect: CGFloat = 0.625
 
-    private static var cache: [String: UIImage] = [:]
+    /// Finished pictures at the size they're shown. The system empties it when memory runs short.
+    private static let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.totalCostLimit = 48 << 20
+        return c
+    }()
 
-    static func image(_ file: String?) -> UIImage? {
-        guard let file else { return nil }
-        if let i = cache[file] { return i }
-        guard let url = BottleKit.root?.appendingPathComponent("art").appendingPathComponent(file),
-              let data = try? Data(contentsOf: url), let img = UIImage(data: data) else { return nil }
-        cache[file] = img
-        return img
+    struct Request: Hashable {
+        var exprID: String
+        /// The level in fiftieths, as finely as the web app draws it.
+        var step: Int
+        /// Height in pixels.
+        var pixels: Int
+
+        init(exprID: String, fill: Double, height: CGFloat, scale: CGFloat) {
+            self.exprID = exprID
+            step = fill <= 0.005 ? 0 : max(1, min(50, Int((fill * 50).rounded())))
+            pixels = min(480, max(1, Int((height * scale).rounded())))
+        }
+
+        fileprivate var key: NSString { "\(exprID)|\(step)|\(pixels)" as NSString }
+        /// The same picture at whatever size was drawn last.
+        fileprivate var anySizeKey: NSString { "\(exprID)|\(step)" as NSString }
+    }
+
+    static func cached(_ r: Request) -> UIImage? { cache.object(forKey: r.key) }
+
+    /// Another screen's copy of the same picture, to show while this size is drawn.
+    static func anySize(_ r: Request) -> UIImage? { cache.object(forKey: r.anySizeKey) }
+
+    /// Reads, fills and sizes a bottle's picture off the main thread, so a
+    /// list never stops to decode one while it scrolls.
+    static func load(_ r: Request) async -> UIImage? {
+        if let i = cached(r) { return i }
+        return await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let img = draw(r) else { return nil }
+            cache.setObject(img, forKey: r.key, cost: r.pixels * r.pixels * 3)
+            cache.setObject(img, forKey: r.anySizeKey, cost: r.pixels * r.pixels * 3)
+            return img
+        }.value
+    }
+
+    private static func draw(_ r: Request) -> UIImage? {
+        guard let art = BottleKit.manifest?.expressions[r.exprID],
+              let dir = BottleKit.root?.appendingPathComponent("art") else { return nil }
+        func read(_ file: String?) -> UIImage? { file.flatMap { UIImage(contentsOfFile: dir.appendingPathComponent($0).path) } }
+        let size = CGSize(width: (CGFloat(r.pixels) * aspect).rounded(), height: CGFloat(r.pixels))
+        let box = CGRect(origin: .zero, size: size)
+        let empty = read(art.bottle2dEmpty)
+        let full = r.step > 0 ? read(art.bottle2dFull) : nil
+        guard empty != nil || full != nil else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            ctx.cgContext.interpolationQuality = .high
+            empty?.draw(in: box)
+            guard let full else { return }
+            let top = liquidTop(r.exprID, fill: Double(r.step) / 50) * size.height
+            ctx.cgContext.clip(to: CGRect(x: 0, y: top, width: size.width, height: size.height - top))
+            full.draw(in: box)
+        }
     }
 
     static func available(_ exprID: String) -> Bool {
@@ -34,30 +86,36 @@ enum Bottle2D {
     }
 }
 
+/// The picture a row is waiting for or showing.
+@MainActor @Observable
+private final class Bottle2DPicture {
+    private(set) var image: UIImage?
+    @ObservationIgnored private(set) var request: Bottle2D.Request?
+
+    func load(_ r: Bottle2D.Request) async {
+        guard request != r || image == nil, let i = await Bottle2D.load(r), !Task.isCancelled else { return }
+        request = r
+        image = i
+    }
+}
+
 struct Bottle2DView: View {
     var exprID: String
     var fill: Double
     var height: CGFloat
+    @Environment(\.displayScale) private var scale
+    @State private var picture = Bottle2DPicture()
 
     var body: some View {
-        let art = BottleKit.manifest?.expressions[exprID]
-        let width = height * Bottle2D.aspect
-        ZStack(alignment: .top) {
-            if let empty = Bottle2D.image(art?.bottle2dEmpty) {
-                Image(uiImage: empty).resizable().interpolation(.high)
-            }
-            if fill > 0.005, let full = Bottle2D.image(art?.bottle2dFull) {
-                let top = Bottle2D.liquidTop(exprID, fill: fill)
-                Image(uiImage: full).resizable().interpolation(.high)
-                    .mask(alignment: .top) {
-                        VStack(spacing: 0) {
-                            Color.clear.frame(height: height * top)
-                            Color.black
-                        }
-                    }
-            }
+        let r = Bottle2D.Request(exprID: exprID, fill: fill, height: height, scale: scale)
+        // Until this one is ready: the bottle's last level here, or its picture from another screen.
+        let loaded = picture.image
+        let image = Bottle2D.cached(r) ?? (picture.request?.exprID == exprID ? loaded : nil) ?? Bottle2D.anySize(r)
+        Group {
+            if let image { Image(uiImage: image).resizable() } else { Color.clear }
         }
-        .frame(width: width, height: height)
+        .frame(width: height * Bottle2D.aspect, height: height)
+        .task(id: r) { await picture.load(r) }
         .accessibilityElement()
         .accessibilityLabel("Bottle, about \(Int((fill * 100).rounded())) percent full")
     }

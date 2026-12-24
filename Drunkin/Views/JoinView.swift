@@ -66,6 +66,7 @@ struct JoinView: View {
                             .background(Theme.night, in: RoundedRectangle(cornerRadius: 12))
                             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
                             .focused($codeFocused)
+                            .onAppear { codeFocused = true }
                             .onChange(of: code) { _, v in
                                 let digits = String(v.filter(\.isASCIIDigit).prefix(6))
                                 if digits != v { code = digits }

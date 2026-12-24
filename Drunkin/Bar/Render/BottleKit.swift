@@ -88,9 +88,15 @@ enum BottleKit {
 
     static func meshData(_ file: String) -> MeshData? {
         if let m = meshDataCache[file] { return m }
+        let m = readMesh(file)
+        if let m { meshDataCache[file] = m }
+        return m
+    }
+
+    private static func readMesh(_ file: String) -> MeshData? {
         guard let url = root?.appendingPathComponent("meshes").appendingPathComponent(file),
               let d = try? Data(contentsOf: url), d.count >= 8 else { return nil }
-        let m: MeshData? = d.withUnsafeBytes { raw in
+        return d.withUnsafeBytes { raw -> MeshData? in
             let n = Int(raw.load(fromByteOffset: 0, as: UInt32.self))
             let ni = Int(raw.load(fromByteOffset: 4, as: UInt32.self))
             guard d.count >= 8 + n * 32 + ni * 4 else { return nil }
@@ -109,17 +115,19 @@ enum BottleKit {
                 indices: idx
             )
         }
-        if let m { meshDataCache[file] = m }
-        return m
     }
 
-    static func resource(_ data: MeshData, name: String) -> MeshResource? {
+    private static func descriptor(_ data: MeshData, name: String) -> MeshDescriptor {
         var d = MeshDescriptor(name: name)
         d.positions = MeshBuffers.Positions(data.positions)
         d.normals = MeshBuffers.Normals(data.normals)
         d.textureCoordinates = MeshBuffers.TextureCoordinates(data.uvs)
         d.primitives = .triangles(data.indices)
-        return try? MeshResource.generate(from: [d])
+        return d
+    }
+
+    static func resource(_ data: MeshData, name: String) -> MeshResource? {
+        try? MeshResource.generate(from: [descriptor(data, name: name)])
     }
 
     static func mesh(_ file: String?) -> MeshResource? {
@@ -137,15 +145,19 @@ enum BottleKit {
         guard let file else { return nil }
         let key = file + "|in"
         if let m = meshCache[key] { return m }
-        guard var data = meshData(file) else { return nil }
+        guard let data = meshData(file), let r = resource(flipped(data), name: key) else { return nil }
+        meshCache[key] = r
+        return r
+    }
+
+    private static func flipped(_ m: MeshData) -> MeshData {
+        var data = m
         data.normals = data.normals.map { -$0 }
         var idx = data.indices
         var i = 0
         while i + 2 < idx.count { idx.swapAt(i + 1, i + 2); i += 3 }
         data.indices = idx
-        guard let r = resource(data, name: key) else { return nil }
-        meshCache[key] = r
-        return r
+        return data
     }
 
     // MARK: Liquid
@@ -155,22 +167,25 @@ enum BottleKit {
     /// The liquid at a fill level: the bottle's interior cut flat at the
     /// exported fill height (the web app quantises fill to 1/50 too).
     static func liquid(_ shape: ShapeInfo, fill: Double) -> MeshResource? {
-        let step = max(0, min(50, Int((fill * 50).rounded())))
+        let step = Self.step(fill)
         guard step > 0, let file = shape.meshes["inner"] else { return nil }
         let key = "\(file)#\(step)"
         if let m = liquidCache[key] { return m }
-        guard let inner = meshData(file), step < shape.fillHeights.count else { return nil }
-        let h = shape.fillHeights[step]
-        let top = inner.positions.reduce(-Float.infinity) { max($0, $1.y) }
-        let data = h >= top - 0.0005 ? inner : MeshClip.below(inner, y: h)
-        guard let data, let r = resource(data, name: key) else { return nil }
+        guard let inner = meshData(file), let data = level(inner, shape, step), let r = resource(data, name: key) else { return nil }
         liquidCache[key] = r
         return r
     }
 
-    // MARK: Textures
+    private static func step(_ fill: Double) -> Int { max(0, min(50, Int((fill * 50).rounded()))) }
 
-    private static var textureCache: [String: TextureResource] = [:]
+    private static func level(_ inner: MeshData, _ shape: ShapeInfo, _ step: Int) -> MeshData? {
+        guard step < shape.fillHeights.count else { return nil }
+        let h = shape.fillHeights[step]
+        let top = inner.positions.reduce(-Float.infinity) { max($0, $1.y) }
+        return h >= top - 0.0005 ? inner : MeshClip.below(inner, y: h)
+    }
+
+    // MARK: Textures
 
     /// Label art; `maxPixels` downsamples it (the shelf draws bottles small,
     /// the bottle page uses it full size).
@@ -189,11 +204,9 @@ enum BottleKit {
 
     private static func art(_ file: String?, maxPixels: Int?) -> (color: TextureResource, alpha: TextureResource?)? {
         guard let file else { return nil }
-        let key = "\(file)@\(maxPixels ?? 0)"
+        let key = artKey(file, maxPixels)
         if let t = artCache[key] { return t }
-        let images = decoded.removeValue(forKey: key)
-            ?? root.flatMap { decode($0.appendingPathComponent("art").appendingPathComponent(file), maxPixels: maxPixels) }
-        guard let (img, alpha) = images,
+        guard let (img, alpha) = root.flatMap({ decode($0.appendingPathComponent("art").appendingPathComponent(file), maxPixels: maxPixels) }),
               let tex = try? TextureResource.generate(from: img, options: .init(semantic: .color)) else { return nil }
         let mask = alpha.flatMap { try? TextureResource.generate(from: $0, options: .init(semantic: .raw)) }
         let out = (tex, mask)
@@ -201,8 +214,7 @@ enum BottleKit {
         return out
     }
 
-    /// Label images `prepare` decoded ahead of time, waiting to become textures.
-    private static var decoded: [String: (CGImage, CGImage?)] = [:]
+    private static func artKey(_ file: String, _ maxPixels: Int?) -> String { "\(file)@\(maxPixels ?? 0)" }
 
     /// Reads a label image and its transparency mask. Pure CPU work, safe off
     /// the main thread.
@@ -214,34 +226,92 @@ enum BottleKit {
         return (img, TextureMask.alpha(of: img))
     }
 
-    /// Decodes the shelf's label art (image and transparency mask) in
-    /// parallel off the main thread before the bar is built, which was most
-    /// of the work. Building a bottle then only turns the decoded images into
-    /// textures, a quick synchronous step.
-    @MainActor static func prepare(_ files: Set<String>, maxPixels: Int) async {
-        guard let dir = root?.appendingPathComponent("art") else { return }
-        let todo = files.filter { artCache["\($0)@\(maxPixels)"] == nil && decoded["\($0)@\(maxPixels)"] == nil }
-        guard !todo.isEmpty else { return }
-        let out = await withTaskGroup(of: (String, CGImage, CGImage?)?.self) { group in
-            for file in todo {
-                group.addTask {
-                    decode(dir.appendingPathComponent(file), maxPixels: maxPixels).map { (file, $0.0, $0.1) }
-                }
-            }
-            var out: [(String, CGImage, CGImage?)] = []
-            for await item in group { if let item { out.append(item) } }
-            return out
-        }
-        for (file, img, alpha) in out { decoded["\(file)@\(maxPixels)"] = (img, alpha) }
+    // MARK: Ahead of time
+
+    /// A bottle about to be drawn.
+    struct Need: Hashable {
+        var exprID: String
+        var batch: String?
+        /// 0 for an empty bottle, 1 for a sealed one.
+        var fill: Double
     }
 
-    /// Frees cached GPU resources (memory warnings).
-    static func purge() {
+    /// Whether every picture of this bottle is already on the GPU at this size.
+    static func hasArt(_ n: Need, maxPixels: Int?) -> Bool {
+        BottleEntity.artFiles(exprID: n.exprID, batch: n.batch).allSatisfy { artCache[artKey($0, maxPixels)] != nil }
+    }
+
+    /// Reads and sends to the GPU everything these bottles are made of, in
+    /// parallel and off the main thread. Building one afterwards only puts the
+    /// finished pieces together, so nothing on screen waits for it.
+    @MainActor static func prepare(_ needs: Set<Need>, maxPixels: Int?) async {
+        guard let man = manifest, let dir = root?.appendingPathComponent("art") else { return }
+        var files = Set<String>()
+        var shapes: [String: ShapeInfo] = [:]
+        var levels: [String: (file: String, shape: ShapeInfo, step: Int)] = [:]
+        for n in needs {
+            guard let art = man.expressions[n.exprID], let s = shape(art.shape) else { continue }
+            files.formUnion(BottleEntity.artFiles(exprID: n.exprID, batch: n.batch))
+            shapes[s.key] = s
+            let step = Self.step(n.fill)
+            if step > 0, let inner = s.meshes["inner"], liquidCache["\(inner)#\(step)"] == nil {
+                levels["\(inner)#\(step)"] = (inner, s, step)
+            }
+        }
+        let artJobs = files.filter { artCache[artKey($0, maxPixels)] == nil }
+        // Every part a bottle of this shape can have, once each.
+        var meshJobs = Set<String>()
+        var flipJobs = Set<String>()
+        for s in shapes.values {
+            for (part, file) in s.meshes where part != "inner" && part != "tagCask" && part != "tagCard" && meshCache[file] == nil { meshJobs.insert(file) }
+            if let band = s.meshes["band"], s.labelDarkBack == true || s.labelCenterBack, meshCache[band + "|in"] == nil { flipJobs.insert(band) }
+        }
+        let levelJobs = levels
+        let innerFiles = Set(levels.values.map(\.file)).filter { meshDataCache[$0] == nil }
+
+        async let art = Parallel.map(Array(artJobs)) { file -> (String, TextureResource, TextureResource?)? in
+            guard let (img, mask) = decode(dir.appendingPathComponent(file), maxPixels: maxPixels),
+                  let color = try? await TextureResource(image: img, withName: nil, options: .init(semantic: .color)) else { return nil }
+            var alpha: TextureResource?
+            if let mask { alpha = try? await TextureResource(image: mask, withName: nil, options: .init(semantic: .raw)) }
+            return (file, color, alpha)
+        }
+        let partJobs = meshJobs.map { (file: $0, inward: false) } + flipJobs.map { (file: $0, inward: true) }
+        async let meshes = Parallel.map(partJobs) { job -> (String, MeshResource)? in
+            let key = job.inward ? job.file + "|in" : job.file
+            guard let d = readMesh(job.file), let m = try? await MeshResource(from: [descriptor(job.inward ? flipped(d) : d, name: key)]) else { return nil }
+            return (key, m)
+        }
+        for (file, data) in await readMeshes(innerFiles) { meshDataCache[file] = data }
+        let inners = meshDataCache
+        let liquids = await Parallel.map(levelJobs.map { (key: $0.key, job: $0.value) }) { entry -> (String, MeshResource)? in
+            let job = entry.job
+            guard let inner = inners[job.file], let d = level(inner, job.shape, job.step),
+                  let m = try? await MeshResource(from: [descriptor(d, name: entry.key)]) else { return nil }
+            return (entry.key, m)
+        }
+        for (key, m) in liquids { liquidCache[key] = m }
+        for (key, m) in await meshes { meshCache[key] = m }
+        for (file, color, alpha) in await art { artCache[artKey(file, maxPixels)] = (color, alpha) }
+    }
+
+    private static func readMeshes(_ files: Set<String>) async -> [(String, MeshData)] {
+        await Parallel.map(Array(files)) { f in readMesh(f).map { (f, $0) } }
+    }
+
+    /// Full-size label art is big; only the bottle being looked at keeps its own.
+    @MainActor static func dropFullSizeArt(except n: Need) {
+        let keep = Set(BottleEntity.artFiles(exprID: n.exprID, batch: n.batch).map { artKey($0, nil) })
+        for k in artCache.keys where k.hasSuffix("@0") && !keep.contains(k) { artCache[k] = nil }
+    }
+
+    /// Frees what isn't on screen (memory warnings): bottles being drawn hold
+    /// on to their own pieces.
+    @MainActor static func purge() {
+        meshDataCache.removeAll()
         meshCache.removeAll()
         liquidCache.removeAll()
-        textureCache.removeAll()
         artCache.removeAll()
-        decoded.removeAll()
     }
 }
 

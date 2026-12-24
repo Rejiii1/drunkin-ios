@@ -47,6 +47,58 @@ struct TastingStore {
     }
 }
 
+/// Saves tastings off the main thread. A burst of edits to one tasting is one
+/// write of the newest copy, so scoring and typing never wait on the disk.
+final class TastingWriter: @unchecked Sendable {
+    private let store: TastingStore
+    private let queue = DispatchQueue(label: "tasting.writer", qos: .userInitiated)
+    private let lock = NSLock()
+    private var waiting: [UUID: Tasting] = [:]
+    /// Called on the main queue after each write: true when it worked.
+    var onResult: ((Bool) -> Void)?
+
+    init(store: TastingStore) { self.store = store }
+
+    func save(_ t: Tasting) {
+        lock.lock()
+        let first = waiting.isEmpty
+        waiting[t.id] = t
+        lock.unlock()
+        // One write is already on its way and will take this along.
+        if first { queue.asyncAfter(deadline: .now() + 0.2) { self.write() } }
+    }
+
+    func delete(_ id: UUID) {
+        lock.lock()
+        waiting[id] = nil
+        lock.unlock()
+        queue.async { self.store.delete(id) }
+    }
+
+    func deleteAll() {
+        lock.lock()
+        waiting = [:]
+        lock.unlock()
+        queue.async { self.store.deleteAll() }
+    }
+
+    /// Returns once everything handed over so far is on disk.
+    func flush() { queue.sync { write() } }
+
+    private func write() {
+        lock.lock()
+        let batch = waiting
+        waiting = [:]
+        lock.unlock()
+        guard !batch.isEmpty else { return }
+        var ok = true
+        for t in batch.values {
+            do { try store.save(t) } catch { ok = false }
+        }
+        DispatchQueue.main.async { self.onResult?(ok) }
+    }
+}
+
 /// Rejoin tokens live in the Keychain, this device only, never in backups.
 enum Keychain {
     private static let service = (Bundle.main.bundleIdentifier ?? "drunkin") + ".rejoin"
