@@ -30,6 +30,19 @@ jobs:
           PERSONAL_TERMS: ${{ secrets.PERSONAL_TERMS }}
         run: bash scripts/scan-personal-data.sh
 
+  bottle-kit:
+    needs: privacy-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test web-embed/kit/kit.test.mjs
+
   test:
     needs: privacy-scan
     # The Intel Macs: same macOS and Xcode as macos-26, but GitHub kept cancelling jobs

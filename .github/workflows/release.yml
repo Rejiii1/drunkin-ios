@@ -1,9 +1,10 @@
 name: TestFlight
 
 # Builds a signed release and uploads it to App Store Connect / TestFlight.
-# Run it from the Actions tab. It also runs every morning after the web app's
-# nightly bottle job, and uploads only if the web repo or this repo changed since
-# the last successful TestFlight run. Needs these repository secrets (see
+# Run it from the Actions tab. It also runs twice a day, and uploads only if the
+# app has changed since the last successful TestFlight run: this repo, or the
+# parts of the web repo that are built in. New bottles don't count once they
+# reach phones through iCloud (web-embed/kit). Needs these repository secrets (see
 # docs/RELEASING.md): APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8_BASE64,
 # and the BUNDLE_ID_PREFIX repository variable (e.g. com.yourname).
 
@@ -20,7 +21,7 @@ on:
         options: [Production, Development]
         default: Production
   schedule:
-    # 10:00 UTC (4 or 5 AM US Central), after the web app's nightly bottle job.
+    # 10:00 UTC (4 or 5 AM US Central).
     - cron: "0 10 * * *"
     # 20:00 UTC: a second try. GitHub sometimes cancels the morning build when
     # no Mac runner frees up in time; with nothing new since the last upload,
@@ -36,8 +37,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Scheduled runs only build when something changed: a new commit on the web
-  # repo (bottle designs, 3D bar) or on this repo since the last successful run.
+  # Scheduled runs only build when the app changed since the last successful run.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -45,6 +45,10 @@ jobs:
     outputs:
       build: ${{ steps.check.outputs.build }}
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
       - name: Anything new since the last TestFlight run?
         id: check
         env:
@@ -68,7 +72,11 @@ jobs:
             web_time=$(GH_TOKEN="$WEB_REPO_TOKEN" gh api repos/Rejiii1/drunkin/commits/main --jq '.commit.committer.date')
             echo "Web repo main last committed: $web_time"
             if [[ "$web_time" > "$last_time" ]]; then
-              echo "Web repo changed."; build=true
+              if GH_TOKEN="$WEB_REPO_TOKEN" WEB_REPO=Rejiii1/drunkin bash scripts/only-bottles.sh "$last_time"; then
+                echo "Only bottles changed, and phones already have them."
+              else
+                echo "Web repo changed."; build=true
+              fi
             fi
           fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
@@ -133,15 +141,24 @@ jobs:
         with:
           node-version: 22
 
+      - name: Get the drawn bottles
+        # Drawn by the web repo's Bottles workflow. Without them the next step draws them all.
+        if: ${{ env.HAS_WEB_TOKEN == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.WEB_REPO_TOKEN }}
+          WEB_REPO: Rejiii1/drunkin
+        run: |
+          rm -rf BottleKit/*
+          bash web-embed/kit/store.sh get BottleKit || { echo "::warning::No drawn bottles to reuse; drawing them all."; rm -rf BottleKit/*; }
+
       - name: Build the 3D bar, bottle kit and catalog
         if: ${{ env.HAS_WEB_TOKEN == 'true' }}
         run: |
           cd web-src && npm ci --no-audit --no-fund --ignore-scripts && cd ..
           bash web-embed/build.sh web-src BarScene BottleKit
-          # New bottles from the web app's nightly job only show up in the app
-          # if their catalog entries ship too, not just their art.
-          node web-embed/catalog.mjs web-src Drunkin/Resources/Catalog.json
-          rm -rf web-src
+          # The catalog that was drawn, so every bottle in it has its art.
+          mv BottleKit/catalog.json Drunkin/Resources/Catalog.json
+          rm -rf web-src BottleKit/fingerprints.json
 
       - name: Generate project
         run: xcodegen generate

@@ -7,6 +7,9 @@ import UIKit
 /// build time (web-embed/export): each shape's meshes and each whiskey's
 /// label, band, tag and cap art. Built into the app as `BottleKit/` by the
 /// TestFlight workflow; absent in CI test builds (the app then draws 2D).
+/// Bottles drawn since the build are downloaded (Store/BottleLibrary.swift).
+/// Files are named by their content, so a redrawn bottle has new names and
+/// nothing cached under the old ones is ever shown for it.
 enum BottleKit {
     struct ShapeInfo: Decodable {
         struct Cap: Decodable { var kind: String; var glass: Bool; var figureColor: String? }
@@ -25,6 +28,8 @@ enum BottleKit {
         var labelDarkBack: Bool?
         var cap: Cap
         var meshes: [String: String]
+        /// The preset as the room compiler reads it (JSON).
+        var layout: String?
     }
 
     struct ExpressionArt: Decodable {
@@ -57,20 +62,30 @@ enum BottleKit {
         var version: Int
         var shapes: [String: ShapeInfo]
         var expressions: [String: ExpressionArt]
+
+        /// Every file it draws from.
+        var files: [String] {
+            shapes.values.flatMap { $0.meshes.values } + expressions.values.flatMap { e in
+                [e.label, e.band, e.tag, e.cap, e.bottle2dEmpty, e.bottle2dFull].compactMap { $0 }
+                    + (e.batches ?? [:]).values.flatMap { [$0.label, $0.band].compactMap { $0 } }
+            }
+        }
     }
 
-    static let root: URL? = Bundle.main.url(forResource: "BottleKit", withExtension: nil)
-
-    static let manifest: Manifest? = {
-        guard let url = root?.appendingPathComponent("manifest.json"), let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(Manifest.self, from: data)
-    }()
+    static var manifest: Manifest? { BottleShelf.current.manifest }
 
     static var isAvailable: Bool { manifest != nil }
 
     static func shape(_ key: String?) -> ShapeInfo? {
         guard let m = manifest else { return nil }
         return m.shapes[key ?? "classic"] ?? m.shapes["classic"]
+    }
+
+    /// Changes when this whiskey's bottle is drawn differently.
+    static func version(_ exprID: String) -> String {
+        guard let m = manifest, let e = m.expressions[exprID] else { return "" }
+        let s = m.shapes[e.shape]?.meshes ?? [:]
+        return [e.label, e.band, e.tag, e.cap, e.capColor, e.collarColor, e.liquid, s["glass"], s["label"], s["cap"]].map { $0 ?? "" }.joined(separator: ",")
     }
 
     // MARK: Meshes
@@ -94,7 +109,7 @@ enum BottleKit {
     }
 
     private static func readMesh(_ file: String) -> MeshData? {
-        guard let url = root?.appendingPathComponent("meshes").appendingPathComponent(file),
+        guard let url = BottleShelf.url(file),
               let d = try? Data(contentsOf: url), d.count >= 8 else { return nil }
         return d.withUnsafeBytes { raw -> MeshData? in
             let n = Int(raw.load(fromByteOffset: 0, as: UInt32.self))
@@ -206,7 +221,7 @@ enum BottleKit {
         guard let file else { return nil }
         let key = artKey(file, maxPixels)
         if let t = artCache[key] { return t }
-        guard let (img, alpha) = root.flatMap({ decode($0.appendingPathComponent("art").appendingPathComponent(file), maxPixels: maxPixels) }),
+        guard let (img, alpha) = BottleShelf.url(file).flatMap({ decode($0, maxPixels: maxPixels) }),
               let tex = try? TextureResource.generate(from: img, options: .init(semantic: .color)) else { return nil }
         let mask = alpha.flatMap { try? TextureResource.generate(from: $0, options: .init(semantic: .raw)) }
         let out = (tex, mask)
@@ -245,7 +260,7 @@ enum BottleKit {
     /// parallel and off the main thread. Building one afterwards only puts the
     /// finished pieces together, so nothing on screen waits for it.
     @MainActor static func prepare(_ needs: Set<Need>, maxPixels: Int?) async {
-        guard let man = manifest, let dir = root?.appendingPathComponent("art") else { return }
+        guard let man = manifest else { return }
         var files = Set<String>()
         var shapes: [String: ShapeInfo] = [:]
         var levels: [String: (file: String, shape: ShapeInfo, step: Int)] = [:]
@@ -270,7 +285,7 @@ enum BottleKit {
         let innerFiles = Set(levels.values.map(\.file)).filter { meshDataCache[$0] == nil }
 
         async let art = Parallel.map(Array(artJobs)) { file -> (String, TextureResource, TextureResource?)? in
-            guard let (img, mask) = decode(dir.appendingPathComponent(file), maxPixels: maxPixels),
+            guard let (img, mask) = BottleShelf.url(file).flatMap({ decode($0, maxPixels: maxPixels) }),
                   let color = try? await TextureResource(image: img, withName: nil, options: .init(semantic: .color)) else { return nil }
             var alpha: TextureResource?
             if let mask { alpha = try? await TextureResource(image: mask, withName: nil, options: .init(semantic: .raw)) }

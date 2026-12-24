@@ -1,17 +1,23 @@
 // Drives the exporter page in headless Chrome (DevTools protocol, files
 // served from disk, no web server) and writes the native renderer's assets:
 //   <out>/manifest.json
-//   <out>/meshes/<shape>-<part>.bin   u32 vertexCount, u32 indexCount,
-//                                      f32 positions[3n], f32 normals[3n], f32 uvs[2n], u32 indices[m]
-//   <out>/art/<expression>-<label|band|tag|cap>.webp
+//   <out>/meshes/<hash>.bin   u32 vertexCount, u32 indexCount,
+//                             f32 positions[3n], f32 normals[3n], f32 uvs[2n], u32 indices[m]
+//   <out>/art/<hash>.webp
+//   <out>/fingerprints.json   what each bottle was drawn from (../kit/sources.mjs)
+// Files are named by their content, so a bottle that hasn't changed keeps its files: the app, its
+// updates (../kit) and its caches all go by the name.
+// With PREV=<an earlier out>, only bottles whose fingerprint changed are drawn; the rest are copied.
 // Several Chromes share the bottles, one per CPU core: painting is single-threaded in each.
-// node run.mjs <exporter-page-dir> <out-dir>   (CHROME=path to override the browser, WORKERS=n how many)
-import { spawn } from 'node:child_process';
+// node run.mjs <exporter-page-dir> <out-dir> <web-app-checkout>
+//   (CHROME=path to override the browser, CHROME_FLAGS=more switches, WORKERS=n how many)
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fingerprinter, sha } from '../kit/sources.mjs';
 
-const [pageDir, outDir] = process.argv.slice(2);
+const [pageDir, outDir, webDir] = process.argv.slice(2);
 const chrome =
   process.env.CHROME ||
   ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome'].find((p) => fs.existsSync(p));
@@ -21,9 +27,16 @@ const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json:
 
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(path.join(outDir, 'meshes'), { recursive: true });
-fs.mkdirSync(path.join(outDir, 'art', 'batch'), { recursive: true });
+fs.mkdirSync(path.join(outDir, 'art'), { recursive: true });
 
-function writeMesh(file, m) {
+// Stores a file under its content's name and hands that name back.
+function put(kind, ext, data) {
+  const name = `${sha(data).slice(0, 32)}.${ext}`;
+  fs.writeFileSync(path.join(outDir, kind, name), data);
+  return name;
+}
+
+function writeMesh(m) {
   const p = Buffer.from(m.position, 'base64');
   const n = Buffer.from(m.normal, 'base64');
   const t = Buffer.from(m.uv, 'base64');
@@ -31,7 +44,7 @@ function writeMesh(file, m) {
   const head = Buffer.alloc(8);
   head.writeUInt32LE(m.count, 0);
   head.writeUInt32LE(i.length / 4, 4);
-  fs.writeFileSync(path.join(outDir, 'meshes', file), Buffer.concat([head, p, n, t, i]));
+  return put('meshes', 'bin', Buffer.concat([head, p, n, t, i]));
 }
 
 // One headless Chrome with the exporter page open: { call(expression), close() }.
@@ -39,7 +52,7 @@ async function openExporter() {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'drunkin-export-'));
   // No GPU: on a CI Mac, Chrome otherwise emulates one for every canvas, about three times slower.
   // Port 0: Chrome picks a free one and writes it to its profile.
-  const proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--disable-gpu', 'about:blank'], { stdio: 'ignore' });
+  const proc = spawn(chrome, [...(process.env.CHROME_FLAGS || '').split(' ').filter(Boolean), '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--disable-gpu', 'about:blank'], { stdio: 'ignore' });
   const close = async () => {
     proc.kill();
     await sleep(300);
@@ -115,6 +128,12 @@ async function openExporter() {
   }
 }
 
+// The last kit, if it can still be used.
+const prevDir = process.env.PREV || null;
+const load = (file) => (prevDir && fs.existsSync(path.join(prevDir, file)) ? JSON.parse(fs.readFileSync(path.join(prevDir, file), 'utf8')) : null);
+const prev = { manifest: load('manifest.json'), prints: load('fingerprints.json')?.expressions || {} };
+const artOf = (e) => [e.label, e.band, e.tag, e.cap, e.bottle2dEmpty, e.bottle2dFull, ...Object.values(e.batches || {}).flatMap((b) => [b.label, b.band])].filter(Boolean);
+
 const workers = Math.max(1, Number(process.env.WORKERS) || Math.min(4, os.availableParallelism()));
 const exporters = [];
 try {
@@ -129,17 +148,30 @@ try {
     const meshes = {};
     for (const [part, m] of Object.entries(s.meshes)) {
       if (!m) continue;
-      const file = `${key}-${part}.bin`;
-      writeMesh(file, m);
-      meshes[part] = file;
+      meshes[part] = writeMesh(m);
     }
     manifest.shapes[key] = { ...s, meshes };
   }
   // Each Chrome takes the next few bottles off the list (neighbours share a brand's art, loaded once per
   // Chrome); the manifest keeps the catalog's order.
   const TAKE = 8;
-  const eids = await exporters[0].call('window.drunkinExport.expressions()');
+  const all = await exporters[0].call('window.drunkinExport.expressions()');
   const done = new Map();
+  // The same Chrome draws the same bytes; another one may not.
+  const tool = [execFileSync(chrome, ['--version'], { encoding: 'utf8' }).trim(), sha(fs.readFileSync(path.join(import.meta.dirname, 'export.js'))), sha(fs.readFileSync(import.meta.filename))].join(' ');
+  const print = fingerprinter(webDir, tool);
+  const prints = Object.fromEntries(Object.entries(await exporters[0].call('window.drunkinExport.sources()')).map(([id, src]) => [id, print(src)]));
+  for (const eid of all) {
+    const old = prev.manifest?.expressions[eid];
+    if (!old || prev.prints[eid] !== prints[eid]) continue;
+    const files = artOf(old);
+    if (!files.every((f) => fs.existsSync(path.join(prevDir, 'art', f)))) continue;
+    for (const f of files) fs.copyFileSync(path.join(prevDir, 'art', f), path.join(outDir, 'art', f));
+    done.set(eid, old);
+  }
+  const eids = all.filter((eid) => !done.has(eid));
+  const kept = done.size;
+  console.log(`${eids.length} bottles to draw, ${kept} unchanged${eids.length && eids.length <= 40 ? `: ${eids.join(', ')}` : ''}`);
   let next = 0;
   async function work({ call }) {
     while (next < eids.length) {
@@ -156,9 +188,7 @@ try {
         out[part] = null;
         continue;
       }
-      const file = `${eid}-${part}.webp`;
-      fs.writeFileSync(path.join(outDir, 'art', file), Buffer.from(e[part], 'base64'));
-      out[part] = file;
+      out[part] = put('art', 'webp', Buffer.from(e[part], 'base64'));
     }
     if (e.batches) {
       out.batches = {};
@@ -166,10 +196,7 @@ try {
         const files = {};
         for (const part of ['label', 'band']) {
           if (!art[part]) continue;
-          // Its own folder: stagg-24A-label.webp would be stagg-24a-label.webp (the 24A batch's own
-          // expression) on a case-insensitive disk, and one would overwrite the other.
-          files[part] = `batch/${eid}-${batch}-${part}.webp`;
-          fs.writeFileSync(path.join(outDir, 'art', files[part]), Buffer.from(art[part], 'base64'));
+          files[part] = put('art', 'webp', Buffer.from(art[part], 'base64'));
         }
         out.batches[batch] = files;
       }
@@ -177,17 +204,16 @@ try {
     const two = await call(`window.drunkinExport.bottle2d(${JSON.stringify(eid)})`);
     for (const k of ['empty', 'full']) {
       if (!two?.[k]) continue;
-      const file = `${eid}-2d-${k}.webp`;
-      fs.writeFileSync(path.join(outDir, 'art', file), Buffer.from(two[k], 'base64'));
-      out[`bottle2d${k === 'empty' ? 'Empty' : 'Full'}`] = file;
+      out[`bottle2d${k === 'empty' ? 'Empty' : 'Full'}`] = put('art', 'webp', Buffer.from(two[k], 'base64'));
     }
     done.set(eid, out);
-    if (done.size % 50 === 0) console.log(`${done.size} of ${eids.length} bottles, ${Math.round(performance.now() / 1000)} s`);
+    if ((done.size - kept) % 50 === 0) console.log(`${done.size - kept} of ${eids.length} bottles, ${Math.round(performance.now() / 1000)} s`);
   }
   await Promise.all(exporters.map(work));
-  for (const eid of eids) manifest.expressions[eid] = done.get(eid);
+  for (const eid of all) manifest.expressions[eid] = done.get(eid);
   fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest));
-  console.log(`exported ${Object.keys(manifest.shapes).length} shapes, ${done.size} expressions with ${exporters.length} Chromes`);
+  fs.writeFileSync(path.join(outDir, 'fingerprints.json'), JSON.stringify({ expressions: prints }));
+  console.log(`exported ${Object.keys(manifest.shapes).length} shapes, ${done.size} expressions (${eids.length} drawn) with ${exporters.length} Chromes`);
 } finally {
   await Promise.all(exporters.map((x) => x.close()));
 }

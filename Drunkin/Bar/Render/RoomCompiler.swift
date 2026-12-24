@@ -198,6 +198,13 @@ enum RoomRequest {
         // "This week" moves on by itself.
         if arrange == "recent" { args["day"] = String(iso.string(from: now).prefix(10)) }
         data["pours"] = pours
+        // Bottles newer than this build bring their own shape.
+        let layouts = BottleShelf.current.layouts
+        if !layouts.isEmpty {
+            let keys = Set(d.expressions.filter { used.contains($0.id) }.map { $0.shape ?? "classic" })
+            let new = layouts.filter { keys.contains($0.key) }
+            if !new.isEmpty { args["shapes"] = new }
+        }
         args["data"] = data
         guard let json = try? JSONSerialization.data(withJSONObject: args, options: [.sortedKeys]) else { return nil }
         return String(data: json, encoding: .utf8)

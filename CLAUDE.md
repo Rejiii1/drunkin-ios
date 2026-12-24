@@ -22,7 +22,7 @@ noreply email.
 - Swift 5 language mode, minimal concurrency checking. `AppModel`, `HostService`,
   `GuestService` are `@MainActor`; Multipeer delegate methods are `nonisolated` and hop to main
   with `DispatchQueue.main.async { MainActor.assumeIsolated { … } }` (keeps message order).
-- Release: `.github/workflows/release.yml` (manual, plus nightly when the web repo or this repo
+- Release: `.github/workflows/release.yml` (manual, plus twice a day when the app itself
   changed) → TestFlight. See docs/RELEASING.md.
 
 ## Invariants
@@ -48,7 +48,15 @@ noreply email.
   `BarSanitize.swift`. `Resources/Catalog.json` is the bundled catalog (facts and brand colors
   only), generated from the web repo's `seed/catalog.json` by `web-embed/catalog.mjs`; every
   TestFlight build regenerates it, so edit the catalog in the web repo.
-  Batches (`Bar/Logic/Batches.swift`, the web app's `shared/batches.js`): an expression's `line`
+- **Bottles reach phones without an app build.** A push to the web repo runs its `bottles.yml`: it
+  draws only the bottles that changed (`web-embed/bottles.sh`, `kit/sources.mjs`), keeps the kit as
+  the private `bottle-kit` release, and publishes it to the app's *public* CloudKit database
+  (`kit/publish.mjs`, record type `BottleFile`). `Bar/Store/BottleLibrary.swift` fetches what's
+  missing. Read bottles through `BottleKit.manifest` / `BottleShelf.url` and the catalog through
+  `Catalog.current`, never straight from the bundle. Files are named by their content. If a change
+  to the kit would break older apps, raise `FORMAT` in `kit/packs.mjs` and `BottleShelf.format`
+  together. Never upload bottle art as an artifact or cache here: this repo is public.
+- Batches (`Bar/Logic/Batches.swift`, the web app's `shared/batches.js`): an expression's `line`
   is its base's id; a bottle on a base carries its own `batch`, `proof`, `age`. No brand artwork or retailer images, ever.
 - No third-party dependencies, no network calls besides CloudKit, no analytics. If that ever changes, update
   `PrivacyInfo.xcprivacy`, `docs/privacy.html`, and the App Privacy answers.

@@ -1,7 +1,8 @@
 import Foundation
 
 // The catalog: companies, brands, expressions (a specific whiskey) and
-// collections. A curated set ships in Resources/Catalog.json; anything the
+// collections. A curated set ships in Resources/Catalog.json (newer ones are
+// downloaded with their bottles: Store/BottleLibrary.swift); anything the
 // user adds or edits is stored as a `BarCatalogEdit` and wins over the bundled
 // entry with the same id. Brand colors only: no brand artwork ships.
 
@@ -124,6 +125,10 @@ struct CatalogFile: Codable {
 }
 
 enum Catalog {
+    /// What the app lists: the newest catalog that came with the bottles (BottleLibrary).
+    static var current: CatalogFile { BottleShelf.current.catalog }
+
+    /// The one built into the app.
     static let bundled: CatalogFile = {
         guard let url = Bundle.main.url(forResource: "Catalog", withExtension: "json"),
               let data = try? Data(contentsOf: url),

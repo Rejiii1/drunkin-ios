@@ -24,14 +24,17 @@ enum Bottle2D {
         var step: Int
         /// Height in pixels.
         var pixels: Int
+        /// The picture it's drawn from: a new one when the bottle is redrawn.
+        var art: String?
 
         init(exprID: String, fill: Double, height: CGFloat, scale: CGFloat) {
             self.exprID = exprID
             step = fill <= 0.005 ? 0 : max(1, min(50, Int((fill * 50).rounded())))
             pixels = min(480, max(1, Int((height * scale).rounded())))
+            art = BottleKit.manifest?.expressions[exprID]?.bottle2dFull
         }
 
-        fileprivate var key: NSString { "\(exprID)|\(step)|\(pixels)" as NSString }
+        fileprivate var key: NSString { "\(exprID)|\(step)|\(pixels)|\(art ?? "")" as NSString }
         /// The same picture at whatever size was drawn last.
         fileprivate var anySizeKey: NSString { "\(exprID)|\(step)" as NSString }
     }
@@ -54,9 +57,8 @@ enum Bottle2D {
     }
 
     private static func draw(_ r: Request) -> UIImage? {
-        guard let art = BottleKit.manifest?.expressions[r.exprID],
-              let dir = BottleKit.root?.appendingPathComponent("art") else { return nil }
-        func read(_ file: String?) -> UIImage? { file.flatMap { UIImage(contentsOfFile: dir.appendingPathComponent($0).path) } }
+        guard let art = BottleKit.manifest?.expressions[r.exprID] else { return nil }
+        func read(_ file: String?) -> UIImage? { file.flatMap(BottleShelf.url).flatMap { UIImage(contentsOfFile: $0.path) } }
         let size = CGSize(width: (CGFloat(r.pixels) * aspect).rounded(), height: CGFloat(r.pixels))
         let box = CGRect(origin: .zero, size: size)
         let empty = read(art.bottle2dEmpty)

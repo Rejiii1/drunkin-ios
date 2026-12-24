@@ -9,6 +9,8 @@ import { createRoot, _roots, extend } from '@react-three/fiber';
 import * as THREE from 'three';
 import '../../src/index.css';
 import { shelf, indexData, splitPours, arrange, showcases, stackShowcases } from '../../shared/derive.js';
+import { SHAPE_DEFS, shapeOf } from '../../shared/shapes.js';
+import FIT from '../../shared/shapes/fit.js';
 import { useLabelFonts, labelFontsReady } from '../../src/lib/labelArt.js';
 import Room from '../../src/three/Room.jsx';
 import Decor from '../../src/three/Decor.jsx';
@@ -162,7 +164,24 @@ function meshCount(scene) {
 
 let runs = 0;
 
-async function compile({ data, arrange: by = 'company', decor = 'some', showcases: showcasesOn = true }) {
+// Bottles that reached the app after this page was built bring their own preset (export.js
+// `layout`): stand it in for the one this build knows, or add it.
+function learnShapes(shapes) {
+  for (const [key, text] of Object.entries(shapes || {})) {
+    const def = JSON.parse(text);
+    if (!SHAPE_DEFS[key]) {
+      SHAPE_DEFS[key] = def;
+      // Already at its real size.
+      FIT[key] = 1;
+    }
+    const known = shapeOf(key);
+    for (const k of Object.keys(known)) delete known[k];
+    Object.assign(known, def);
+  }
+}
+
+async function compile({ data, arrange: by = 'company', decor = 'some', showcases: showcasesOn = true, shapes }) {
+  learnShapes(shapes);
   for (let i = 0; i < 100 && !labelFontsReady(); i++) await new Promise((r) => setTimeout(r, 50));
   const d = splitPours(data);
   const derived = { ...shelf(d), ix: indexData(d) };

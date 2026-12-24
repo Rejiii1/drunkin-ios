@@ -333,7 +333,7 @@ struct NativeBackBarView: UIViewRepresentable {
                 let b = p.bottleId.flatMap { parent.data.bottleByID[$0] }
                 if !final, p.bottleId != nil, b == nil || (b?.status == .empty) != p.dead { continue }
                 let step = Int((BottleEntity.drawnFill(b) * 50).rounded())
-                let key = "\(p.exprId)|\(p.batch ?? "")|\(b?.status.rawValue ?? "")|\(step)|\(p.dead)"
+                let key = "\(p.exprId)|\(p.batch ?? "")|\(b?.status.rawValue ?? "")|\(step)|\(p.dead)|\(BottleKit.version(p.exprId))"
                 if let existing = bottles[p.id], existing.key == key {
                     if lifted != p.id, carry == nil { settle(p.id) }
                     continue

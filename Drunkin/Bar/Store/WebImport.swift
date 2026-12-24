@@ -179,9 +179,9 @@ extension BarStore {
         sum.skipped = [x.companies?.skipped, x.brands?.skipped, x.expressions?.skipped, x.bottles?.skipped, x.pours?.skipped,
                        x.people?.skipped, x.wishlist?.skipped, x.flights?.skipped, x.collections?.skipped, x.blends?.skipped]
             .compactMap { $0 }.reduce(0, +)
-        let bundled = Catalog.bundled
+        let bundled = Catalog.current
 
-        // Catalog: only what differs from the bundled catalog is stored.
+        // Catalog: only what differs from the app's catalog is stored.
         let bundledCompanies = Dictionary(bundled.companies.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for c in (x.companies?.items ?? []).prefix(BarLimits.catalog) {
             let v = CompanyInfo(id: c.id, name: c.name, sort: c.sort).sanitized()
